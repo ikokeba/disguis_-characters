@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>へんしん！パンのヒーロー</title>
+<style>
+  :root { --bg: #1b1726; --ink: #2a2233; --paper: #fffaf0; --main: #ff8a3d; --sub: #ffd34d; --line: #e9dcc6; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: "Zen Maru Gothic", "Hiragino Maru Gothic ProN", "BIZ UDPGothic", system-ui, sans-serif; overflow: hidden; -webkit-user-select: none; user-select: none; }
+  #video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; object-fit: contain; background: #000; }
+  #cv.mirror { transform: scaleX(-1); }
+  button, .btn { font: inherit; font-weight: 700; border: 3px solid var(--ink); border-radius: 999px; background: var(--paper); color: var(--ink); padding: 10px 16px; font-size: 16px; cursor: pointer; box-shadow: 0 3px 0 var(--ink); display: inline-flex; align-items: center; gap: 6px; }
+  button:active, .btn:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
+  .btn.small { padding: 6px 12px; font-size: 14px; }
+  .btn.ghost { background: transparent; }
+
+  #start { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; background: radial-gradient(circle at 50% 30%, #ffe2a8, #ff9f5a 70%); }
+  #start .box { text-align: center; max-width: 420px; }
+  #start h1 { font-size: clamp(30px, 8vw, 46px); margin: 0 0 8px; line-height: 1.2; text-shadow: 0 3px 0 #fff; }
+  #start p { margin: 8px 0 20px; font-size: 15px; line-height: 1.6; }
+  #go { font-size: 26px; padding: 16px 40px; background: var(--sub); }
+  #err { margin-top: 16px; background: #fff; border-radius: 12px; padding: 10px 14px; font-size: 14px; }
+
+  #top { position: fixed; top: max(10px, env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  #bottom { position: fixed; left: 0; right: 0; bottom: 0; padding: 8px 12px max(10px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgba(0,0,0,.55)); }
+  #slots { display: flex; gap: 6px; justify-content: center; margin-bottom: 6px; }
+  #slots button { padding: 4px 12px; font-size: 14px; box-shadow: 0 2px 0 var(--ink); }
+  #slots button[aria-pressed="true"] { background: var(--sub); }
+  #cards { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 6px; scrollbar-width: none; justify-content: safe center; }
+  .card { flex: 0 0 auto; flex-direction: column; width: 92px; padding: 4px 4px 6px; border-radius: 16px; gap: 2px; }
+  .card canvas { width: 64px; height: 64px; }
+  .card span { font-size: 11px; line-height: 1.2; text-align: center; min-height: 2.4em; }
+  .card[aria-pressed="true"] { background: var(--sub); }
+
+  #sheet { position: fixed; inset: auto 0 0 0; max-height: 86dvh; overflow-y: auto; background: var(--paper); border-radius: 20px 20px 0 0; border-top: 3px solid var(--ink); padding: 14px 16px max(16px, env(safe-area-inset-bottom)); }
+  #sheet .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  #sheet h2 { font-size: 18px; margin: 0; }
+  #sheet h3 { font-size: 15px; margin: 16px 0 6px; }
+  .colrow { display: grid; grid-template-columns: 96px 44px 1fr; align-items: center; gap: 8px; margin: 6px 0; }
+  .colrow input[type=color] { width: 44px; height: 36px; border: 2px solid var(--ink); border-radius: 8px; padding: 0; background: none; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 4px; }
+  .sw { width: 26px; height: 26px; padding: 0; border-width: 2px; box-shadow: none; }
+  .part { display: grid; grid-template-columns: 56px 1fr auto auto; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+  .part small { display: block; font-size: 12px; opacity: .7; }
+  .prev { width: 56px; height: 56px; border-radius: 10px; background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 12px 12px; border: 2px solid var(--line); }
+  .opt { display: flex; gap: 8px; align-items: center; font-size: 14px; margin: 6px 0; }
+  .note { font-size: 12px; opacity: .75; line-height: 1.5; }
+  #toast { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); background: #fff; border: 2px solid var(--ink); border-radius: 12px; padding: 8px 14px; }
+  #dbg-info { position: fixed; left: 8px; top: 64px; color: #0f0; font: 12px monospace; }
+  @media (max-width: 420px) { .colrow { grid-template-columns: 80px 40px 1fr; } .part { grid-template-columns: 48px 1fr auto; } .part .ghost { grid-column: 3; } }
+</style>
+</head>
+<body>
+<video id="video" playsinline muted></video>
+<canvas id="cv" class="mirror"></canvas>
+
+<section id="start">
+  <div class="box">
+    <h1>へんしん！<br>パンのヒーロー</h1>
+    <p>カメラの まえに たつと、ヒーローに へんしん！<br><small>カメラの映像と画像は、この端末の中だけで使います。どこにも送りません。</small></p>
+    <button id="go">はじめる</button>
+    <div id="err" hidden></div>
+  </div>
+</section>
+
+<div id="ui" hidden>
+  <div id="top">
+    <button id="flip">🔄 カメラ</button>
+    <button id="face">🦸 かお：ヒーロー</button>
+    <button id="edit">🎨 いろ・がぞう</button>
+  </div>
+  <div id="bottom">
+    <div id="slots">
+      <button data-slot="0">1にんめ</button><button data-slot="1">2にんめ</button><button data-slot="2">3にんめ</button><button data-slot="3">4にんめ</button>
+    </div>
+    <div id="cards"></div>
+  </div>
+</div>
+
+<section id="sheet" hidden>
+  <div class="head"><h2 id="sheetTitle"></h2><button id="closeSheet">とじる</button></div>
+  <h3>ふくの いろ</h3>
+  <div class="colrow"><span>ふく</span><input type="color" id="col-suit"><div class="swatches" data-for="suit"></div></div>
+  <div class="colrow"><span>マント</span><input type="color" id="col-cape"><div class="swatches" data-for="cape"></div></div>
+  <div class="colrow"><span>てぶくろ・くつ・かぶと</span><input type="color" id="col-accent"><div class="swatches" data-for="accent"></div></div>
+  <label class="opt"><input type="checkbox" id="tint"> 差しこんだ画像（ふく・うで・あし・マント）にも この色を つける</label>
+  <button class="btn small ghost" id="resetColors">もとの いろに もどす</button>
+
+  <h3>がぞうを 差しこむ</h3>
+  <p class="note">手持ちの画像を、パーツごとに入れられます。入れたパーツだけ画像に変わり、ほかは今のままです。背景がすけている PNG がきれいです。画像はこの端末の中にだけ保存され、どこにも送られません。</p>
+  <label class="opt"><input type="checkbox" id="whiteBg" checked> 白い背景を すけさせる</label>
+  <div id="partList"></div>
+</section>
+<div id="toast" hidden></div>
+<div id="dbg-info" hidden></div>
+<script type="module" src="js/app.mjs"></script>
+</body>
+</html>

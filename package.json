@@ -1,0 +1,10 @@
+{
+  "name": "disguis-characters",
+  "private": true,
+  "description": "へんしん！パンのヒーロー — カメラに映った人にポーズに合わせてヒーローの衣装を重ねる",
+  "scripts": {
+    "test": "node tests/unit/cape.test.mjs",
+    "e2e:setup": "mkdir -p tests/e2e/node && cd tests/e2e/node && npm i --silent --no-save playwright-core@1.64.1 && cd ../../.. && python3 tests/e2e/make_videos.py",
+    "e2e": "node tests/e2e/run.mjs"
+  }
+}

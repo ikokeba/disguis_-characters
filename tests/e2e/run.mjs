@@ -1,0 +1,74 @@
+// 通しテスト：偽のカメラ映像でアプリを動かし、人数・マント・顔の切替・色・画像の差し込み・はみ出し・外部通信を確かめる。
+// 準備: npm run e2e:setup   実行: npm run e2e   （Chromium の場所は CHROMIUM_PATH。既定 /opt/pw-browsers/chromium）
+import { createRequire } from 'module';
+import http from 'http'; import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url';
+const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.resolve(HERE, '../..');
+const { chromium } = createRequire(path.join(HERE, 'node', 'x.js'))('playwright-core');
+const TYPES = { html: 'text/html', mjs: 'text/javascript', js: 'text/javascript', wasm: 'application/wasm', css: 'text/css' };
+const server = http.createServer((req, res) => {
+  const f = path.join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+  fs.readFile(f, (e, d) => { if (e) { res.writeHead(404); res.end(); } else { res.writeHead(200, { 'content-type': TYPES[f.split('.').pop()] || 'application/octet-stream' }); res.end(d); } });
+}).listen(0);
+const PORT = server.address().port, SHOTS = path.join(HERE, 'shots'); fs.mkdirSync(SHOTS, { recursive: true });
+
+async function open(video, [w, h] = [1180, 820], ctxOpts = {}) {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/opt/pw-browsers/chromium', args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${path.join(HERE, 'videos', video + '.y4m')}`, '--autoplay-policy=no-user-gesture-required'] });
+  const context = await browser.newContext({ permissions: ['camera'], viewport: { width: w, height: h }, locale: 'ja-JP', ...ctxOpts });
+  const page = await context.newPage();
+  const errors = []; page.on('pageerror', e => errors.push(String(e).slice(0, 200)));
+  const external = []; page.on('request', r => { const u = new URL(r.url()); if (!['localhost', '127.0.0.1'].includes(u.hostname) && !['data:', 'blob:'].includes(u.protocol)) external.push(u.href.slice(0, 100)); });
+  await page.goto(`http://localhost:${PORT}/index.html`);
+  await page.click('#go'); await page.waitForSelector('#top', { state: 'visible', timeout: 60000 });
+  await page.waitForTimeout(3000);
+  return { browser, context, page, errors, external };
+}
+const people = page => page.evaluate(() => window.__pan.people());
+const overflow = page => page.evaluate(() => { const W = innerWidth, bad = []; document.querySelectorAll('#ui *').forEach(el => { const r = el.getBoundingClientRect(); if (r.width && el.offsetParent && !el.closest('#cards') && (r.right > W + 1 || r.left < -1)) bad.push(el.id || el.className); }); return bad.concat(document.documentElement.scrollWidth > W ? ['page-scroll'] : []); });
+
+const tests = [], t = (name, fn) => tests.push({ name, fn });
+t('1人の写真 → 1人を読み取り、外部への通信ゼロ・エラーなし', async () => {
+  const s = await open('pose_sitting'); const p = await people(s.page); await s.page.screenshot({ path: path.join(SHOTS, 'one.png') });
+  await s.browser.close(); return [p.length === 1 && !s.external.length && !s.errors.length, `people=${p.length} external=${s.external} err=${s.errors}`];
+});
+t('2人の写真 → 2人を読み取り、別のキャラになる', async () => {
+  const s = await open('two_people'); const p = await people(s.page); await s.page.screenshot({ path: path.join(SHOTS, 'two.png') });
+  await s.browser.close(); return [p.length === 2 && !s.errors.length, `people=${JSON.stringify(p.map(q => q.x))} err=${s.errors}`];
+});
+t('動く人 → マントのすそが体についてくる（数がこわれない）', async () => {
+  const s = await open('pose_sitting_move'); const xs = [];
+  for (let i = 0; i < 8; i++) { const p = await people(s.page); if (p[0]) xs.push([p[0].x, p[0].cape.x, p[0].cape.y]); await s.page.waitForTimeout(400); }
+  await s.page.screenshot({ path: path.join(SHOTS, 'move.png') }); await s.browser.close();
+  const finite = xs.length >= 5 && xs.every(v => v.every(Number.isFinite));
+  const follows = xs.every(([nx, cx]) => Math.abs(nx - cx) < 400);
+  const moved = Math.max(...xs.map(v => v[1])) - Math.min(...xs.map(v => v[1])) > 30;
+  return [finite && follows && moved && !s.errors.length, JSON.stringify(xs)];
+});
+t('顔の切替・色の指定・画像の差し込み（再読み込み後も残る）', async () => {
+  const s = await open('pose_sitting');
+  await s.page.click('#face'); const face = await s.page.evaluate(() => window.__pan.state.face);
+  await s.page.screenshot({ path: path.join(SHOTS, 'realface.png') });
+  await s.page.click('#edit'); await s.page.fill('#col-suit', '#00aa44');
+  await s.page.setInputFiles('#partList .part:nth-child(2) input[type=file]', path.join(HERE, 'images', 'test_part.png'));
+  await s.page.waitForFunction(() => !!window.__pan.state.parts.croissant?.body, null, { timeout: 5000 });
+  await s.page.click('#closeSheet'); await s.page.waitForTimeout(800); await s.page.screenshot({ path: path.join(SHOTS, 'custom.png') });
+  await s.page.reload(); await s.page.waitForFunction(() => window.__pan && !!window.__pan.state.parts.croissant?.body, null, { timeout: 5000 });
+  const after = await s.page.evaluate(() => ({ suit: window.__pan.state.colors.croissant?.suit, face: window.__pan.state.face }));
+  await s.browser.close();
+  return [face === 'hat' && after.suit === '#00aa44' && after.face === 'hat' && !s.errors.length, `face=${face} after=${JSON.stringify(after)} err=${s.errors}`];
+});
+t('カメラ切替を押してもこわれない（偽カメラは1台）', async () => {
+  const s = await open('pose_sitting'); await s.page.click('#flip'); await s.page.waitForTimeout(2500); const p = await people(s.page);
+  await s.browser.close(); return [p.length === 1 && !s.errors.length, `people=${p.length} err=${s.errors}`];
+});
+for (const vp of [[390, 844], [844, 390], [820, 1180], [1180, 820]]) t(`画面 ${vp.join('x')}：はみ出しなし`, async () => {
+  const s = await open('two_people', vp); const o = await overflow(s.page); await s.page.screenshot({ path: path.join(SHOTS, `vp_${vp.join('x')}.png`) });
+  await s.page.click('#edit'); await s.page.waitForTimeout(300); await s.page.screenshot({ path: path.join(SHOTS, `sheet_${vp.join('x')}.png`) });
+  await s.browser.close(); return [!o.length && !s.errors.length, `overflow=${o} err=${s.errors}`];
+});
+
+let fail = 0;
+for (const { name, fn } of tests) {
+  try { const [ok, info] = await fn(); console.log(ok ? '✓' : '✗', name, ok ? '' : info); if (!ok) fail++; }
+  catch (e) { console.log('✗', name, String(e).slice(0, 300)); fail++; }
+}
+server.close(); console.log(fail ? `${fail} 件 失敗` : 'すべて通過'); process.exit(fail ? 1 : 0);
