@@ -64,7 +64,7 @@ t('顔の切替・色・顔の大きさ・T字ポーズ画像の取り込み（�
 });
 t('キャラセットを zip で書き出し → 別の端末（まっさらな状態）で読み込むと同じになる', async () => {
   const s = await open('pose_sitting');
-  await s.page.click('#edit'); await s.page.fill('#col-cape', '#123456');
+  await s.page.click('#edit'); await s.page.fill('#col-cape', '#123456'); await s.page.fill('#charName', 'テストマン2号');
   await s.page.setInputFiles('#skinFile', path.join(HERE, 'images', 'test_tpose.png'));
   await s.page.waitForFunction(() => /ドラッグ/.test(document.getElementById('rigMsg').textContent), null, { timeout: 30000 });
   // 点をドラッグ：右のひじを下へ → となりの手首もついてくる
@@ -74,11 +74,11 @@ t('キャラセットを zip で書き出し → 別の端末（まっさらな�
   const zipPath = path.join(SHOTS, 'set.zip'); await dl.saveAs(zipPath); await s.browser.close();
   const t2 = await open('pose_sitting');
   await t2.page.click('#edit'); await t2.page.setInputFiles('#importFile', zipPath);
-  await t2.page.waitForFunction(() => !!window.__pan.state.skins.croissant?.cut, null, { timeout: 8000 });
-  const r = await t2.page.evaluate(() => ({ cape: window.__pan.state.colors.croissant?.cape, bones: Object.keys(window.__pan.state.skins.croissant.bones).length }));
+  await t2.page.waitForFunction(() => !!window.__pan.state.skins.croissant?.cut && /2号/.test(document.querySelector('.card span').textContent), null, { timeout: 8000 }).catch(() => {});
+  const r = await t2.page.evaluate(() => ({ name: document.querySelector('.card span').textContent, cape: window.__pan.state.colors.croissant?.cape, bones: Object.keys(window.__pan.state.skins.croissant.bones).length }));
   await t2.page.click('#closeSheet'); await t2.page.waitForTimeout(800); await t2.page.screenshot({ path: path.join(SHOTS, 'imported.png') });
   await t2.browser.close(); void before;
-  return [r.cape === '#123456' && r.bones >= 14 && fs.statSync(zipPath).size > 1000 && !s.errors.length && !t2.errors.length, `${JSON.stringify(r)} size=${fs.statSync(zipPath).size} err=${s.errors} ${t2.errors}`];
+  return [r.name === 'テストマン2号' && r.cape === '#123456' && r.bones >= 14 && fs.statSync(zipPath).size > 1000 && !s.errors.length && !t2.errors.length, `${JSON.stringify(r)} size=${fs.statSync(zipPath).size} err=${s.errors} ${t2.errors}`];
 });
 t('点合わせ：ひじをドラッグすると手首がついてくる', async () => {
   const s = await open('pose_sitting');

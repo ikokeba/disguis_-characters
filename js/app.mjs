@@ -3,7 +3,7 @@
 import { CHARACTERS, drawHead, shade } from './characters.mjs';
 import { Cape } from './cape.mjs';
 import { buildRig, Tracker } from './rig.mjs';
-import { loadAll, saveBlob, removeBlob, fileToCanvas, blobToCanvas, canvasToBlob, tinted } from './parts.mjs';
+import { loadAll, saveBlob, removeBlob, fileToCanvas, blobToCanvas, canvasToBlob } from './parts.mjs';
 import { cutSkin, drawSkin, HAND } from './skin.mjs';
 import { editBones } from './editor.mjs';
 import { makeZip, readZip } from './zip.mjs';
@@ -20,12 +20,13 @@ const store = {
 };
 const S = {
   colors: store.get('colors', {}),          // キャラid → {suit, cape, accent}
-  tint: store.get('tint', {}),              // キャラid → 画像にも色をつけるか
+  names: store.get('names', {}),            // キャラid → 自分でつけた名前
   assign: store.get('assign', [0, 1, 2, 3, 4, 5]),// 何人目 → キャラ番号
   slot: 0, face: store.get('face', 'full'), facing: 'user', debug: /debug/.test(location.search),
   faceScale: store.get('faceScale', 1.3),   // 顔の大きさ
   skins: {},                                // キャラid → {img, bones, cut}（T字ポーズ画像から作ったパーツ）
 };
+const nameOf = ch => S.names[ch.id] || ch.name;
 const colorsOf = ch => ({ ...ch.colors, ...(S.colors[ch.id] || {}) });
 
 // ---------- 読み取り ----------
@@ -95,7 +96,6 @@ function blob(p, r, col, ol) { ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI 
 function paste(img, O, U, V, sx = 0, sy = 0, sw = img.width, sh = img.height) {
   ctx.save(); ctx.transform(U.x / sw, U.y / sw, V.x / sh, V.y / sh, O.x, O.y); ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh); ctx.restore();
 }
-const tintOf = (ch, color) => cv => S.tint[ch.id] && color ? tinted(cv, color) : cv;
 
 function drawPerson(R, ch, cape, dt, i, mirror) {
   const c = colorsOf(ch), s = R.S, ol = Math.max(1.5, s * 0.035), skin = S.skins[ch.id]?.cut;
@@ -106,7 +106,7 @@ function drawPerson(R, ch, cape, dt, i, mirror) {
   drawCape(cape, a, b, c, ol);
   const h = R.head;
   if (skin) {
-    drawSkin(skin, R, paste, tintOf(ch, c.suit), { face: S.face, faceScale: S.faceScale });
+    drawSkin(skin, R, paste, cv => cv, { face: S.face, faceScale: S.faceScale });
   } else {
     // 脚
     const legW = s * 0.36;
@@ -178,7 +178,7 @@ function renderCards() {
   CHARACTERS.forEach((ch, k) => {
     const b = document.createElement('button'); b.className = 'card'; b.dataset.char = k; b.setAttribute('aria-pressed', S.assign[S.slot] === k);
     const icon = document.createElement('canvas'); icon.width = icon.height = 96; drawIcon(icon, ch);
-    const name = document.createElement('span'); name.textContent = ch.name;
+    const name = document.createElement('span'); name.textContent = nameOf(ch);
     b.append(icon, name); b.onclick = () => { S.assign[S.slot] = k; store.set('assign', S.assign); renderCards(); };
     box.append(b);
   });
@@ -191,8 +191,11 @@ function drawIcon(icon, ch) {
 }
 function openSheet() {
   const ch = CHARACTERS[S.assign[S.slot]] || CHARACTERS[0], c = colorsOf(ch);
-  $('sheetTitle').textContent = `${S.slot + 1}にんめ：${ch.name}`;
-  for (const k of ['suit', 'cape', 'accent']) { $('col-' + k).value = c[k]; $('col-' + k).oninput = e => { S.colors[ch.id] = { ...(S.colors[ch.id] || {}), [k]: e.target.value }; store.set('colors', S.colors); renderCards(); }; }
+  $('sheetTitle').textContent = `${S.slot + 1}にんめ：${nameOf(ch)}`;
+  $('charName').value = nameOf(ch); $('charName').placeholder = ch.name;
+  $('charName').oninput = e => { const v = e.target.value.trim(); if (v && v !== ch.name) S.names[ch.id] = v; else delete S.names[ch.id]; store.set('names', S.names); $('sheetTitle').textContent = `${S.slot + 1}にんめ：${nameOf(ch)}`; renderCards(); };
+  $('resetName').onclick = () => { delete S.names[ch.id]; store.set('names', S.names); openSheet(); renderCards(); };
+  for (const k of ['cape']) { $('col-' + k).value = c[k]; $('col-' + k).oninput = e => { S.colors[ch.id] = { ...(S.colors[ch.id] || {}), [k]: e.target.value }; store.set('colors', S.colors); renderCards(); }; }
   document.querySelectorAll('.swatches').forEach(box => {
     box.innerHTML = '';
     for (const col of ['#e53935', '#fb8c00', '#fdd835', '#43a047', '#1e88e5', '#3949ab', '#8e24aa', '#f06292', '#6d4c41', '#fafafa', '#212121']) {
@@ -200,8 +203,6 @@ function openSheet() {
       s.onclick = () => { const inp = $('col-' + box.dataset.for); inp.value = col; inp.dispatchEvent(new Event('input')); }; box.append(s);
     }
   });
-  $('tint').checked = !!S.tint[ch.id];
-  $('tint').onchange = e => { S.tint[ch.id] = e.target.checked; store.set('tint', S.tint); };
   $('resetColors').onclick = () => { delete S.colors[ch.id]; store.set('colors', S.colors); openSheet(); renderCards(); };
   $('faceScale').value = S.faceScale; $('faceScaleVal').textContent = S.faceScale.toFixed(1) + 'ばい';
   $('faceScale').oninput = e => { S.faceScale = +e.target.value; store.set('faceScale', S.faceScale); $('faceScaleVal').textContent = S.faceScale.toFixed(1) + 'ばい'; };
@@ -249,9 +250,9 @@ async function autoBones(img) {
 async function exportSet() {
   const enc = new TextEncoder(), files = [], chars = {};
   for (const ch of CHARACTERS) {
-    const sk = S.skins[ch.id], c = S.colors[ch.id], t = S.tint[ch.id];
-    if (!sk && !c && !t) continue;
-    chars[ch.id] = { colors: c || null, tint: !!t };
+    const sk = S.skins[ch.id], c = S.colors[ch.id], nm = S.names[ch.id];
+    if (!sk && !c && !nm) continue;
+    chars[ch.id] = { colors: c || null, name: nm || null };
     if (sk) { const name = `images/${ch.id}.png`; files.push({ name, data: new Uint8Array(await (await canvasToBlob(sk.img)).arrayBuffer()) }); Object.assign(chars[ch.id], { image: name, bones: sk.bones }); }
   }
   const manifest = { app: 'pan-hero', version: 1, savedAt: new Date().toISOString(), faceScale: S.faceScale, face: S.face, assign: S.assign, characters: chars };
@@ -271,7 +272,7 @@ async function importSet(file) {
   for (const [id, v] of Object.entries(m.characters || {})) {
     if (!CHARACTERS.some(c => c.id === id)) continue;
     if (v.colors) S.colors[id] = v.colors; else delete S.colors[id];
-    S.tint[id] = !!v.tint;
+    if (v.name) S.names[id] = String(v.name).slice(0, 20); else delete S.names[id];
     if (v.image && files[v.image] && v.bones) {
       const blob = new Blob([files[v.image]], { type: 'image/png' }), img = await blobToCanvas(blob);
       S.skins[id] = { img, bones: v.bones, cut: cutSkin(img, v.bones) }; await saveBlob(`${id}:skin`, { blob, bones: v.bones });
@@ -281,7 +282,7 @@ async function importSet(file) {
   if (typeof m.faceScale === 'number') S.faceScale = m.faceScale;
   if (m.face === 'full' || m.face === 'hat') setFace(m.face);
   if (Array.isArray(m.assign)) S.assign = m.assign.slice(0, 6).map(x => Math.max(0, Math.min(CHARACTERS.length - 1, x | 0)));
-  for (const k of ['colors', 'tint', 'faceScale', 'assign']) store.set(k, S[k]);
+  for (const k of ['colors', 'names', 'faceScale', 'assign']) store.set(k, S[k]);
   refreshSheet(); renderCards(); alertMsg(`${n}人ぶんを 読み込みました`);
 }
 function refreshSheet() { if (!$('sheet').hidden) openSheet(); }

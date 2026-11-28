@@ -42,6 +42,7 @@
   #sheet h3 { font-size: 15px; margin: 16px 0 6px; }
   .colrow { display: grid; grid-template-columns: 96px 44px 1fr; align-items: center; gap: 8px; margin: 6px 0; }
   .colrow input[type=color] { width: 44px; height: 36px; border: 2px solid var(--ink); border-radius: 8px; padding: 0; background: none; }
+  #charName { font: inherit; font-size: 16px; padding: 8px 10px; border: 2px solid var(--ink); border-radius: 10px; width: min(100%, 260px); }
   .swatches { display: flex; flex-wrap: wrap; gap: 4px; }
   .sw { width: 26px; height: 26px; padding: 0; border-width: 2px; box-shadow: none; }
   .skinrow { display: flex; gap: 12px; align-items: center; }
@@ -92,11 +93,10 @@
 
 <section id="sheet" hidden>
   <div class="head"><h2 id="sheetTitle"></h2><button id="closeSheet">とじる</button></div>
-  <h3>ふくの いろ</h3>
-  <div class="colrow"><span>ふく</span><input type="color" id="col-suit"><div class="swatches" data-for="suit"></div></div>
+  <h3>なまえ</h3>
+  <div class="opt"><input type="text" id="charName" maxlength="20" autocomplete="off"> <button class="btn small ghost" id="resetName">もとに もどす</button></div>
+  <h3>マントの いろ</h3>
   <div class="colrow"><span>マント</span><input type="color" id="col-cape"><div class="swatches" data-for="cape"></div></div>
-  <div class="colrow"><span>てぶくろ・くつ・かぶと</span><input type="color" id="col-accent"><div class="swatches" data-for="accent"></div></div>
-  <label class="opt"><input type="checkbox" id="tint"> 読みこんだ画像の ふく（どう・うで・あし）にも「ふく」の色を つける</label>
   <button class="btn small ghost" id="resetColors">もとの いろに もどす</button>
 
   <h3>かおの 大きさ</h3>
