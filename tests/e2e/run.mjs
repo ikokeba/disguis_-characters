@@ -62,6 +62,37 @@ t('顔の切替・色・顔の大きさ・T字ポーズ画像の取り込み（�
   await s.browser.close();
   return [face === 'hat' && after.cape === '#00aa44' && after.face === 1.6 && after.bones && box[2] > 50 && !s.errors.length, `face=${face} after=${JSON.stringify(after)} box=${box} err=${s.errors}`];
 });
+t('キャラセットを zip で書き出し → 別の端末（まっさらな状態）で読み込むと同じになる', async () => {
+  const s = await open('pose_sitting');
+  await s.page.click('#edit'); await s.page.fill('#col-cape', '#123456');
+  await s.page.setInputFiles('#skinFile', path.join(HERE, 'images', 'test_tpose.png'));
+  await s.page.waitForFunction(() => /ドラッグ/.test(document.getElementById('rigMsg').textContent), null, { timeout: 30000 });
+  // 点をドラッグ：右のひじを下へ → となりの手首もついてくる
+  const before = await s.page.evaluate(() => 0);
+  await s.page.click('#rigDone'); await s.page.waitForFunction(() => !!window.__pan.state.skins.croissant?.cut);
+  const [dl] = await Promise.all([s.page.waitForEvent('download'), s.page.click('#exportSet')]);
+  const zipPath = path.join(SHOTS, 'set.zip'); await dl.saveAs(zipPath); await s.browser.close();
+  const t2 = await open('pose_sitting');
+  await t2.page.click('#edit'); await t2.page.setInputFiles('#importFile', zipPath);
+  await t2.page.waitForFunction(() => !!window.__pan.state.skins.croissant?.cut, null, { timeout: 8000 });
+  const r = await t2.page.evaluate(() => ({ cape: window.__pan.state.colors.croissant?.cape, bones: Object.keys(window.__pan.state.skins.croissant.bones).length }));
+  await t2.page.click('#closeSheet'); await t2.page.waitForTimeout(800); await t2.page.screenshot({ path: path.join(SHOTS, 'imported.png') });
+  await t2.browser.close(); void before;
+  return [r.cape === '#123456' && r.bones >= 14 && fs.statSync(zipPath).size > 1000 && !s.errors.length && !t2.errors.length, `${JSON.stringify(r)} size=${fs.statSync(zipPath).size} err=${s.errors} ${t2.errors}`];
+});
+t('点合わせ：ひじをドラッグすると手首がついてくる', async () => {
+  const s = await open('pose_sitting');
+  await s.page.click('#edit'); await s.page.setInputFiles('#skinFile', path.join(HERE, 'images', 'test_tpose.png'));
+  await s.page.waitForFunction(() => /ドラッグ/.test(document.getElementById('rigMsg').textContent), null, { timeout: 30000 });
+  const pt = await s.page.evaluate(() => { const c = document.getElementById('rigCv'), r = c.getBoundingClientRect(), k = r.width / c.width; return { k, r: [r.left, r.top] }; });
+  const B0 = await s.page.evaluate(() => window.__rigBones());
+  const sx = pt.r[0] + B0.rEl.x * pt.k, sy = pt.r[1] + B0.rEl.y * pt.k;
+  await s.page.mouse.move(sx, sy); await s.page.mouse.down(); await s.page.mouse.move(sx, sy + 60, { steps: 6 }); await s.page.mouse.up();
+  const B1 = await s.page.evaluate(() => window.__rigBones());
+  await s.page.screenshot({ path: path.join(SHOTS, 'rig_drag.png') }); await s.browser.close();
+  const dE = B1.rEl.y - B0.rEl.y, dW = B1.rWr.y - B0.rWr.y;
+  return [dE > 20 && dW > dE * 0.3 && dW < dE * 0.7, `elbow=${dE.toFixed(1)} wrist=${dW.toFixed(1)}`];
+});
 t('カメラ切替を押してもこわれない（偽カメラは1台）', async () => {
   const s = await open('pose_sitting'); await s.page.click('#flip'); await s.page.waitForTimeout(2500); const p = await people(s.page);
   await s.browser.close(); return [p.length === 1 && !s.errors.length, `people=${p.length} err=${s.errors}`];

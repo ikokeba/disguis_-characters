@@ -6,11 +6,12 @@ import { buildRig, Tracker } from './rig.mjs';
 import { loadAll, saveBlob, removeBlob, fileToCanvas, blobToCanvas, canvasToBlob, tinted } from './parts.mjs';
 import { cutSkin, drawSkin, HAND } from './skin.mjs';
 import { editBones } from './editor.mjs';
+import { makeZip, readZip } from './zip.mjs';
 
 const $ = id => document.getElementById(id);
 const TV = new URL('../vendor/tasks-vision', import.meta.url).href;
 const MODEL = new URL('../vendor/models/pose_landmarker_lite.task', import.meta.url).href;
-const MAX_PEOPLE = 4, OL = '#2a2233';
+const MAX_PEOPLE = 6, OL = '#2a2233';
 
 // ---------- 保存しておく設定（この端末のブラウザだけ） ----------
 const store = {
@@ -20,7 +21,7 @@ const store = {
 const S = {
   colors: store.get('colors', {}),          // キャラid → {suit, cape, accent}
   tint: store.get('tint', {}),              // キャラid → 画像にも色をつけるか
-  assign: store.get('assign', [0, 1, 2, 3]),// 何人目 → キャラ番号
+  assign: store.get('assign', [0, 1, 2, 3, 4, 5]),// 何人目 → キャラ番号
   slot: 0, face: store.get('face', 'full'), facing: 'user', debug: /debug/.test(location.search),
   faceScale: store.get('faceScale', 1.3),   // 顔の大きさ
   skins: {},                                // キャラid → {img, bones, cut}（T字ポーズ画像から作ったパーツ）
@@ -244,6 +245,45 @@ async function autoBones(img) {
     const r = imageDetector.detect(flat); return r.landmarks?.[0] || null;
   } catch (e) { console.warn(e); return null; }
 }
+// ---------- キャラセットの書き出し・読み込み（zip。端末の中だけで作る） ----------
+async function exportSet() {
+  const enc = new TextEncoder(), files = [], chars = {};
+  for (const ch of CHARACTERS) {
+    const sk = S.skins[ch.id], c = S.colors[ch.id], t = S.tint[ch.id];
+    if (!sk && !c && !t) continue;
+    chars[ch.id] = { colors: c || null, tint: !!t };
+    if (sk) { const name = `images/${ch.id}.png`; files.push({ name, data: new Uint8Array(await (await canvasToBlob(sk.img)).arrayBuffer()) }); Object.assign(chars[ch.id], { image: name, bones: sk.bones }); }
+  }
+  const manifest = { app: 'pan-hero', version: 1, savedAt: new Date().toISOString(), faceScale: S.faceScale, face: S.face, assign: S.assign, characters: chars };
+  files.unshift({ name: 'manifest.json', data: enc.encode(JSON.stringify(manifest, null, 2)) });
+  const blob = new Blob([makeZip(files)], { type: 'application/zip' }), a = document.createElement('a');
+  const d = new Date(), stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  a.href = URL.createObjectURL(blob); a.download = `pan-hero-set-${stamp}.zip`; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  window.__lastExport = blob;   // 通しテスト用
+  alertMsg(`${Object.keys(chars).length}人ぶんを 書き出しました`);
+}
+async function importSet(file) {
+  let files, m;
+  try { files = await readZip(new Uint8Array(await file.arrayBuffer())); m = JSON.parse(new TextDecoder().decode(files['manifest.json'])); if (m.app !== 'pan-hero') throw 0; }
+  catch (e) { return alertMsg('このアプリの キャラセットでは ないようです'); }
+  let n = 0;
+  for (const [id, v] of Object.entries(m.characters || {})) {
+    if (!CHARACTERS.some(c => c.id === id)) continue;
+    if (v.colors) S.colors[id] = v.colors; else delete S.colors[id];
+    S.tint[id] = !!v.tint;
+    if (v.image && files[v.image] && v.bones) {
+      const blob = new Blob([files[v.image]], { type: 'image/png' }), img = await blobToCanvas(blob);
+      S.skins[id] = { img, bones: v.bones, cut: cutSkin(img, v.bones) }; await saveBlob(`${id}:skin`, { blob, bones: v.bones });
+    }
+    n++;
+  }
+  if (typeof m.faceScale === 'number') S.faceScale = m.faceScale;
+  if (m.face === 'full' || m.face === 'hat') setFace(m.face);
+  if (Array.isArray(m.assign)) S.assign = m.assign.slice(0, 6).map(x => Math.max(0, Math.min(CHARACTERS.length - 1, x | 0)));
+  for (const k of ['colors', 'tint', 'faceScale', 'assign']) store.set(k, S[k]);
+  refreshSheet(); renderCards(); alertMsg(`${n}人ぶんを 読み込みました`);
+}
 function refreshSheet() { if (!$('sheet').hidden) openSheet(); }
 function alertMsg(t) { $('toast').textContent = t; $('toast').hidden = false; setTimeout(() => { $('toast').hidden = true; }, 2500); }
 function setFace(m) { S.face = m; store.set('face', m); $('face').textContent = m === 'full' ? '🦸 かお：ヒーロー' : '🙂 かお：じぶん'; }
@@ -259,6 +299,8 @@ async function init() {
   $('flip').onclick = async () => { try { await openCamera(S.facing === 'environment' ? 'user' : 'environment'); } catch (e) { alertMsg('カメラを切りかえられませんでした'); } };
   $('face').onclick = () => setFace(S.face === 'full' ? 'hat' : 'full');
   $('edit').onclick = openSheet;
+  $('exportSet').onclick = exportSet;
+  $('importFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await importSet(f); };
   $('closeSheet').onclick = () => { $('sheet').hidden = true; };
   document.querySelectorAll('#slots button').forEach(b => b.onclick = () => { S.slot = +b.dataset.slot; renderCards(); });
   if (S.debug) $('dbg-info').hidden = false;

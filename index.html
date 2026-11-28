@@ -26,8 +26,9 @@
 
   #top { position: fixed; top: max(10px, env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
   #bottom { position: fixed; left: 0; right: 0; bottom: 0; padding: 8px 12px max(10px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgba(0,0,0,.55)); }
-  #slots { display: flex; gap: 6px; justify-content: center; margin-bottom: 6px; }
+  #slots { display: flex; gap: 5px; flex-wrap: wrap; justify-content: center; margin-bottom: 6px; }
   #slots button { padding: 4px 12px; font-size: 14px; box-shadow: 0 2px 0 var(--ink); }
+  .slotlabel { white-space: nowrap; color: #fff; font-size: 12px; font-weight: 700; align-self: center; text-shadow: 0 1px 2px #000; }
   #slots button[aria-pressed="true"] { background: var(--sub); }
   #cards { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 6px; scrollbar-width: none; justify-content: safe center; }
   .card { flex: 0 0 auto; flex-direction: column; width: 92px; padding: 4px 4px 6px; border-radius: 16px; gap: 2px; }
@@ -46,6 +47,7 @@
   .skinrow { display: flex; gap: 12px; align-items: center; }
   .skinrow .prev { width: 112px; height: 112px; }
   .skinbtns { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+  .skinbtns.row { flex-direction: row; flex-wrap: wrap; }
   #rig { position: fixed; inset: 0; background: var(--paper); display: flex; flex-direction: column; padding: max(10px, env(safe-area-inset-top)) 12px max(10px, env(safe-area-inset-bottom)); gap: 8px; }
   #rigMsg { margin: 0; font-size: 15px; font-weight: 700; text-align: center; }
   #rigStage { flex: 1; min-height: 0; display: grid; place-items: center; background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 16px 16px; border-radius: 12px; overflow: hidden; }
@@ -81,8 +83,8 @@
     <button id="edit">🎨 いろ・がぞう</button>
   </div>
   <div id="bottom">
-    <div id="slots">
-      <button data-slot="0">1にんめ</button><button data-slot="1">2にんめ</button><button data-slot="2">3にんめ</button><button data-slot="3">4にんめ</button>
+    <div id="slots"><span class="slotlabel">なんにんめ？</span>
+      <button data-slot="0">1</button><button data-slot="1">2</button><button data-slot="2">3</button><button data-slot="3">4</button><button data-slot="4">5</button><button data-slot="5">6</button>
     </div>
     <div id="cards"></div>
   </div>
@@ -110,6 +112,13 @@
       <button class="btn small" id="skinBones" hidden>点を なおす</button>
       <button class="btn small ghost" id="skinDel" hidden>けす</button>
     </div>
+  </div>
+
+  <h3>キャラセットの 保存</h3>
+  <p class="note">いまの設定（画像・点の位置・色・顔の大きさ・だれが どのキャラか）を zip ファイル1つにまとめます。別の端末で「読み込む」と同じ設定になります。</p>
+  <div class="skinbtns row">
+    <button class="btn small" id="exportSet">⬇ 書き出す</button>
+    <label class="btn small ghost">⬆ 読み込む<input type="file" id="importFile" accept=".zip,application/zip" hidden></label>
   </div>
 </section>
 <section id="rig" hidden>
