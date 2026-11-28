@@ -31,7 +31,7 @@ export class Cape {
     this.lastA = { ...a };
     dt = Math.min(Math.max(dt, 1 / 240), 1 / 30); this.t += dt;
     const { top, len, spread } = this.sizes(a, b, S);
-    const g = S * 22, damp = 0.965, cols = this.cols, rows = this.rows;
+    const g = S * 22, damp = 0.95, cols = this.cols, rows = this.rows;
     for (let r = 1; r < rows; r++) for (let c = 0; c < cols; c++) {
       const q = this.p[this.idx(c, r)], v = r / (rows - 1);
       const vx = (q.x - q.px) * damp, vy = (q.y - q.py) * damp;
@@ -42,7 +42,7 @@ export class Cape {
     }
     for (let c = 0; c < cols; c++) { const A = this.anchor(a, b, c), q = this.p[this.idx(c, 0)]; q.x = q.px = A.x; q.y = q.py = A.y; }
     const vLen = len / (rows - 1);
-    for (let it = 0; it < 8; it++) {
+    for (let it = 0; it < 16; it++) {
       for (let r = 0; r < rows; r++) {
         const hLen = top * (1 + spread * r / (rows - 1)) / (cols - 1);
         for (let c = 0; c < cols; c++) {

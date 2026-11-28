@@ -10,7 +10,10 @@ ok(cape.p.every(q => Number.isFinite(q.x) && Number.isFinite(q.y)), '数がこ�
 const bx0 = bottom.reduce((s, q) => s + q.x, 0) / bottom.length;
 for (let i = 0; i < 20; i++) { a = { x: a.x + 6, y: a.y }; b = { x: b.x + 6, y: b.y }; cape.step(1 / 60, a, b, S); }
 const bx1 = cape.p.slice(-cape.cols).reduce((s, q) => s + q.x, 0) / cape.cols;
-ok(bx1 > bx0 && bx1 - bx0 < 120, `右に動くと、すそが少しおくれてついてくる（${(bx1 - bx0).toFixed(0)}px）`);
+ok(bx1 - bx0 < 60, `右に動いた直後は、すそがおくれて残る（${(bx1 - bx0).toFixed(0)}px）`);
+for (let i = 0; i < 40; i++) cape.step(1 / 60, a, b, S);
+const bx2 = cape.p.slice(-cape.cols).reduce((s, q) => s + q.x, 0) / cape.cols, mid = (a.x + b.x) / 2;
+ok(Math.abs(bx2 - mid) < 60, `止まると、すそが体の下にもどる（ずれ ${(bx2 - mid).toFixed(0)}px）`);
 cape.step(1 / 60, { x: 2000, y: 200 }, { x: 2100, y: 200 }, S);
 ok(Math.abs(cape.p[cape.p.length - 1].x - 2100) < 200, '大きく飛んだら作り直す');
 process.exit(fail ? 1 : 0);
