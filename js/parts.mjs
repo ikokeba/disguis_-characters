@@ -1,6 +1,6 @@
 // 差し込み画像（頭・胴・腕・脚・マント）の読み込み・保存・色づけ。
 // 画像はこの端末の中（IndexedDB）にだけ保存する。どこにも送らない。
-export const PARTS = [
+const PARTS_OLD = [
   { key: 'head', label: 'あたま', hint: '顔の正面。頭の上が上になるように' },
   { key: 'body', label: 'どう（ふく）', hint: '肩が上・おなかが下' },
   { key: 'arm', label: 'うで', hint: 'たて長。上が肩・下が手' },

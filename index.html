@@ -43,6 +43,14 @@
   .colrow input[type=color] { width: 44px; height: 36px; border: 2px solid var(--ink); border-radius: 8px; padding: 0; background: none; }
   .swatches { display: flex; flex-wrap: wrap; gap: 4px; }
   .sw { width: 26px; height: 26px; padding: 0; border-width: 2px; box-shadow: none; }
+  .skinrow { display: flex; gap: 12px; align-items: center; }
+  .skinrow .prev { width: 112px; height: 112px; }
+  .skinbtns { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+  #rig { position: fixed; inset: 0; background: var(--paper); display: flex; flex-direction: column; padding: max(10px, env(safe-area-inset-top)) 12px max(10px, env(safe-area-inset-bottom)); gap: 8px; }
+  #rigMsg { margin: 0; font-size: 15px; font-weight: 700; text-align: center; }
+  #rigStage { flex: 1; min-height: 0; display: grid; place-items: center; background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 16px 16px; border-radius: 12px; overflow: hidden; }
+  #rigCv { touch-action: none; display: block; }
+  .rigbar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; }
   .part { display: grid; grid-template-columns: 56px 1fr auto auto; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
   .part small { display: block; font-size: 12px; opacity: .7; }
   .prev { width: 56px; height: 56px; border-radius: 10px; background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 12px 12px; border: 2px solid var(--line); }
@@ -86,13 +94,33 @@
   <div class="colrow"><span>ふく</span><input type="color" id="col-suit"><div class="swatches" data-for="suit"></div></div>
   <div class="colrow"><span>マント</span><input type="color" id="col-cape"><div class="swatches" data-for="cape"></div></div>
   <div class="colrow"><span>てぶくろ・くつ・かぶと</span><input type="color" id="col-accent"><div class="swatches" data-for="accent"></div></div>
-  <label class="opt"><input type="checkbox" id="tint"> 差しこんだ画像（ふく・うで・あし・マント）にも この色を つける</label>
+  <label class="opt"><input type="checkbox" id="tint"> 読みこんだ画像の ふく（どう・うで・あし）にも「ふく」の色を つける</label>
   <button class="btn small ghost" id="resetColors">もとの いろに もどす</button>
 
-  <h3>がぞうを 差しこむ</h3>
-  <p class="note">手持ちの画像を、パーツごとに入れられます。入れたパーツだけ画像に変わり、ほかは今のままです。背景がすけている PNG がきれいです。画像はこの端末の中にだけ保存され、どこにも送られません。</p>
+  <h3>かおの 大きさ</h3>
+  <div class="opt"><input type="range" id="faceScale" min="1" max="2" step="0.1"> <span id="faceScaleVal"></span></div>
+
+  <h3>がぞうで へんしん</h3>
+  <p class="note">全身が写った「T字ポーズ」（りょううでを横に広げた立ち姿）の画像を1まい えらび、関節の点を合わせると、頭・どう・うで・あしに自動で切り分けます。マントは上の「マント」の色で えがきます。画像はこの端末の中にだけ保存され、どこにも送られません。</p>
   <label class="opt"><input type="checkbox" id="whiteBg" checked> 白い背景を すけさせる</label>
-  <div id="partList"></div>
+  <div class="skinrow">
+    <canvas id="skinPrev" class="prev" width="112" height="112"></canvas>
+    <div class="skinbtns">
+      <label class="btn small" id="skinPickLabel">T字ポーズの がぞうを えらぶ<input type="file" id="skinFile" accept="image/*" hidden></label>
+      <button class="btn small" id="skinBones" hidden>点を なおす</button>
+      <button class="btn small ghost" id="skinDel" hidden>けす</button>
+    </div>
+  </div>
+</section>
+<section id="rig" hidden>
+  <p id="rigMsg"></p>
+  <div id="rigStage"><canvas id="rigCv"></canvas></div>
+  <div class="rigbar">
+    <label class="opt">うで・あしの 太さ <input type="range" id="rigThick" min="0.5" max="1.8" step="0.05"></label>
+    <button class="btn small ghost" id="rigAuto">自動で おきなおす</button>
+    <button class="btn small ghost" id="rigCancel">やめる</button>
+    <button class="btn small" id="rigDone">できた</button>
+  </div>
 </section>
 <div id="toast" hidden></div>
 <div id="dbg-info" hidden></div>

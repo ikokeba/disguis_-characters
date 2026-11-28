@@ -3,7 +3,9 @@
 import { CHARACTERS, drawHead, shade } from './characters.mjs';
 import { Cape } from './cape.mjs';
 import { buildRig, Tracker } from './rig.mjs';
-import { PARTS, loadAll, saveBlob, removeBlob, fileToCanvas, blobToCanvas, canvasToBlob, tinted } from './parts.mjs';
+import { loadAll, saveBlob, removeBlob, fileToCanvas, blobToCanvas, canvasToBlob, tinted } from './parts.mjs';
+import { cutSkin, drawSkin, HAND } from './skin.mjs';
+import { editBones } from './editor.mjs';
 
 const $ = id => document.getElementById(id);
 const TV = new URL('../vendor/tasks-vision', import.meta.url).href;
@@ -20,7 +22,8 @@ const S = {
   tint: store.get('tint', {}),              // キャラid → 画像にも色をつけるか
   assign: store.get('assign', [0, 1, 2, 3]),// 何人目 → キャラ番号
   slot: 0, face: store.get('face', 'full'), facing: 'user', debug: /debug/.test(location.search),
-  parts: {},                                // キャラid → {head: canvas, ...}
+  faceScale: store.get('faceScale', 1.3),   // 顔の大きさ
+  skins: {},                                // キャラid → {img, bones, cut}（T字ポーズ画像から作ったパーツ）
 };
 const colorsOf = ch => ({ ...ch.colors, ...(S.colors[ch.id] || {}) });
 
@@ -91,81 +94,61 @@ function blob(p, r, col, ol) { ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI 
 function paste(img, O, U, V, sx = 0, sy = 0, sw = img.width, sh = img.height) {
   ctx.save(); ctx.transform(U.x / sw, U.y / sw, V.x / sh, V.y / sh, O.x, O.y); ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh); ctx.restore();
 }
-function partImg(ch, key, color) {
-  const img = S.parts[ch.id]?.[key]; if (!img) return null;
-  return S.tint[ch.id] && color ? tinted(img, color) : img;
-}
+const tintOf = (ch, color) => cv => S.tint[ch.id] && color ? tinted(cv, color) : cv;
 
 function drawPerson(R, ch, cape, dt, i, mirror) {
-  const c = colorsOf(ch), s = R.S, ol = Math.max(1.5, s * 0.035);
+  const c = colorsOf(ch), s = R.S, ol = Math.max(1.5, s * 0.035), skin = S.skins[ch.id]?.cut;
   const { across: X, down: D } = R;
-  // マント（体の後ろ）
+  // マント（体の後ろ・単色）
   const a = add(add(R.rSh, X, s * 0.06), D, -s * 0.06), b = add(add(R.lSh, X, -s * 0.06), D, -s * 0.06);
   cape.step(dt, a, b, s);
-  drawCape(cape, a, b, c, partImg(ch, 'cape', c.cape), ol);
-  // 脚
-  const legW = s * 0.36, legImg = partImg(ch, 'leg', c.suit);
-  for (const [hip, kn, an] of [[R.rHip, R.rKn, R.rAn], [R.lHip, R.lKn, R.lAn]]) {
-    if (!kn) continue;
-    const pts = [hip, kn, an].filter(Boolean);
-    if (legImg) limbImage(legImg, pts, legW * 1.25, hip === R.lHip);
-    else { thick(pts, legW, shade(c.suit, -0.25), ol); if (an) { ctx.beginPath(); ctx.ellipse(an.x, an.y + s * 0.05, s * 0.2, s * 0.14, 0, 0, Math.PI * 2); ctx.fillStyle = c.accent; ctx.fill(); ctx.lineWidth = ol; ctx.strokeStyle = OL; ctx.stroke(); } }
-  }
-  // 胴
-  const TL = add(add(R.rSh, X, -s * 0.12), D, -s * 0.04), TR = add(add(R.lSh, X, s * 0.12), D, -s * 0.04);
-  const BR = add(add(R.lHip, X, s * 0.06), D, s * 0.12), BL = add(add(R.rHip, X, -s * 0.06), D, s * 0.12);
-  const bodyImg = partImg(ch, 'body', c.suit);
-  if (bodyImg) paste(bodyImg, TL, { x: TR.x - TL.x, y: TR.y - TL.y }, { x: (BL.x + BR.x) / 2 - (TL.x + TR.x) / 2, y: (BL.y + BR.y) / 2 - (TL.y + TR.y) / 2 });
-  else {
+  drawCape(cape, a, b, c, ol);
+  const h = R.head;
+  if (skin) {
+    drawSkin(skin, R, paste, tintOf(ch, c.suit), { face: S.face, faceScale: S.faceScale });
+  } else {
+    // 脚
+    const legW = s * 0.36;
+    for (const [hip, kn, an] of [[R.rHip, R.rKn, R.rAn], [R.lHip, R.lKn, R.lAn]]) {
+      if (!kn) continue;
+      thick([hip, kn, an].filter(Boolean), legW, shade(c.suit, -0.25), ol);
+      if (an) { ctx.beginPath(); ctx.ellipse(an.x, an.y + s * 0.05, s * 0.2, s * 0.14, 0, 0, Math.PI * 2); ctx.fillStyle = c.accent; ctx.fill(); ctx.lineWidth = ol; ctx.strokeStyle = OL; ctx.stroke(); }
+    }
+    // 胴
+    const TL = add(add(R.rSh, X, -s * 0.12), D, -s * 0.04), TR = add(add(R.lSh, X, s * 0.12), D, -s * 0.04);
+    const BR = add(add(R.lHip, X, s * 0.06), D, s * 0.12), BL = add(add(R.rHip, X, -s * 0.06), D, s * 0.12);
     ctx.beginPath(); ctx.moveTo(TL.x, TL.y); ctx.lineTo(TR.x, TR.y); ctx.lineTo(BR.x, BR.y); ctx.lineTo(BL.x, BL.y); ctx.closePath();
     ctx.lineJoin = 'round'; ctx.lineWidth = s * 0.12 + ol * 2; ctx.strokeStyle = OL; ctx.stroke();
     ctx.lineWidth = s * 0.12; ctx.strokeStyle = c.suit; ctx.stroke(); ctx.fillStyle = c.suit; ctx.fill();
     const P = (u, v) => lerp(lerp(TL, TR, u), lerp(BL, BR, u), v);
     ctx.save(); ctx.beginPath(); ctx.moveTo(TL.x, TL.y); ctx.lineTo(TR.x, TR.y); ctx.lineTo(BR.x, BR.y); ctx.lineTo(BL.x, BL.y); ctx.closePath(); ctx.clip();
     ch.pattern(ctx, P, c, s); ctx.restore();
-    // ベルト
-    thick([P(0.02, 0.86), P(0.98, 0.86)], s * 0.14, c.accent, ol);
+    thick([P(0.02, 0.86), P(0.98, 0.86)], s * 0.14, c.accent, ol);   // ベルト
     const bk = P(0.5, 0.86); ctx.beginPath(); ctx.rect(bk.x - s * 0.1, bk.y - s * 0.09, s * 0.2, s * 0.18); ctx.fillStyle = '#ffd34d'; ctx.fill(); ctx.lineWidth = ol; ctx.strokeStyle = OL; ctx.stroke();
-    // 胸のマーク
-    const em = P(0.5, 0.33), ang = Math.atan2(X.y, X.x);
+    const em = P(0.5, 0.33), ang = Math.atan2(X.y, X.x);   // 胸のマーク
     ctx.save(); ctx.translate(em.x, em.y); ctx.rotate(ang); ctx.scale(s * 0.2, s * 0.2); if (mirror) ctx.scale(-1, 1); ch.emblem(ctx, c); ctx.restore();
+    // 腕：手首の先までのばして、手袋で手のひらをおおう
+    const armW = s * 0.3;
+    for (const [sh, el, wr] of [[R.rSh, R.rEl, R.rWr], [R.lSh, R.lEl, R.lWr]]) {
+      if (!el) continue;
+      const hand = wr ? add(wr, { x: wr.x - el.x, y: wr.y - el.y }, HAND * 0.75) : null;
+      thick([sh, el, hand].filter(Boolean), armW, c.suit, ol);
+      if (hand) { ctx.beginPath(); ctx.moveTo(wr.x, wr.y); ctx.lineTo(hand.x, hand.y); ctx.lineCap = 'round'; ctx.lineWidth = s * 0.36 + ol * 2; ctx.strokeStyle = OL; ctx.stroke(); ctx.lineWidth = s * 0.36; ctx.strokeStyle = c.accent; ctx.stroke(); }
+    }
+    // 頭
+    ctx.save(); ctx.translate(h.x, h.y); ctx.rotate(h.a);
+    const k = h.r * 1.18 * S.faceScale; ctx.scale(k, k); if (mirror) ctx.scale(-1, 1); drawHead(ctx, ch, c, S.face);
+    ctx.restore();
   }
-  // マントの留め具
-  blob(a, s * 0.08, '#ffd34d', ol); blob(b, s * 0.08, '#ffd34d', ol);
-  // 腕
-  const armW = s * 0.3, armImg = partImg(ch, 'arm', c.suit);
-  for (const [sh, el, wr] of [[R.rSh, R.rEl, R.rWr], [R.lSh, R.lEl, R.lWr]]) {
-    if (!el) continue;
-    const pts = [sh, el, wr].filter(Boolean);
-    if (armImg) limbImage(armImg, pts, armW * 1.3, sh === R.lSh);
-    else { thick(pts, armW, c.suit, ol); if (wr) blob(wr, s * 0.17, c.accent, ol); }
-  }
-  // 頭
-  const h = R.head, headImg = S.parts[ch.id]?.head;
-  ctx.save(); ctx.translate(h.x, h.y); ctx.rotate(h.a);
-  if (headImg) {
-    if (S.face === 'full') { const w = h.r * 2.6, hh = w * headImg.height / headImg.width; ctx.drawImage(headImg, -w / 2, -hh * 0.55, w, hh); }
-  } else { const k = h.r * 1.18; ctx.scale(k, k); if (mirror) ctx.scale(-1, 1); drawHead(ctx, ch, c, S.face); }
-  ctx.restore();
+  blob(a, s * 0.08, '#ffd34d', ol); blob(b, s * 0.08, '#ffd34d', ol);   // マントの留め具
   // 番号（何人目か）
-  const up = { x: Math.sin(h.a), y: -Math.cos(h.a) }, nb = add(h, up, h.r * (S.face === 'full' ? 2.2 : 1.6));
+  const up = { x: Math.sin(h.a), y: -Math.cos(h.a) }, nb = add(h, up, h.r * (S.face === 'full' ? 2.2 * S.faceScale : 1.6));
   ctx.save(); ctx.translate(nb.x, nb.y); if (mirror) ctx.scale(-1, 1);
   const br = Math.max(10, s * 0.13); ctx.beginPath(); ctx.arc(0, 0, br, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = OL; ctx.stroke();
   ctx.fillStyle = OL; ctx.font = `900 ${br * 1.3}px "Zen Maru Gothic", system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(i + 1), 0, br * 0.06);
   ctx.restore();
 }
-// 縦長の画像を、関節2つ分（上半分・下半分）に分けて貼る
-function limbImage(img, pts, w, flip) {
-  const segs = pts.length - 1; if (segs < 1) return;
-  for (let k = 0; k < segs; k++) {
-    const A = pts[k], B = pts[k + 1], len = Math.hypot(B.x - A.x, B.y - A.y) || 1;
-    const dir = { x: (B.x - A.x) / len, y: (B.y - A.y) / len }, nrm = { x: -dir.y * (flip ? -1 : 1), y: dir.x * (flip ? -1 : 1) };
-    const sy = k * img.height / 2, sh = segs === 1 ? img.height / 2 : img.height / 2;
-    const ext = w * 0.12, O = add(add(A, nrm, -w / 2), dir, -ext);
-    paste(img, O, { x: nrm.x * w, y: nrm.y * w }, { x: dir.x * (len + ext * 2), y: dir.y * (len + ext * 2) }, 0, sy, img.width, sh);
-  }
-}
-function drawCape(cape, a, b, c, img, ol) {
+function drawCape(cape, a, b, c, ol) {
   const { cols, rows, p } = cape, I = (cc, r) => p[r * cols + cc];
   // 外形
   ctx.beginPath();
@@ -174,29 +157,13 @@ function drawCape(cape, a, b, c, img, ol) {
   for (let r = rows - 1; r >= 0; r--) { const q = I(cols - 1, r); ctx.lineTo(q.x, q.y); }
   ctx.closePath();
   ctx.lineJoin = 'round'; ctx.lineWidth = ol * 2; ctx.strokeStyle = OL; ctx.stroke();
-  if (!img) { ctx.fillStyle = c.cape; ctx.fill(); }
-  // 布の小さな四角ごとに：画像を貼る／ひだの影をつける
+  ctx.fillStyle = c.cape; ctx.fill();
+  // 布の小さな四角ごとに：ひだの影をつける
   for (let r = 0; r < rows - 1; r++) for (let cc = 0; cc < cols - 1; cc++) {
     const q00 = I(cc, r), q10 = I(cc + 1, r), q01 = I(cc, r + 1), q11 = I(cc + 1, r + 1);
-    if (img) {
-      const u0 = cc / (cols - 1) * img.width, u1 = (cc + 1) / (cols - 1) * img.width, v0 = r / (rows - 1) * img.height, v1 = (r + 1) / (rows - 1) * img.height;
-      tri(img, [q00, q10, q11], [[u0, v0], [u1, v0], [u1, v1]]); tri(img, [q00, q11, q01], [[u0, v0], [u1, v1], [u0, v1]]);
-    }
     const sq = cape.squeeze(cc, r + 1 > rows - 1 ? r : r + 1, a, b), dark = Math.max(0, Math.min(0.35, (1 - sq) * 0.9 + (cc % 2) * 0.04));
     if (dark > 0.02) { ctx.beginPath(); ctx.moveTo(q00.x, q00.y); ctx.lineTo(q10.x, q10.y); ctx.lineTo(q11.x, q11.y); ctx.lineTo(q01.x, q01.y); ctx.closePath(); ctx.fillStyle = `rgba(0,0,0,${dark.toFixed(3)})`; ctx.fill(); }
   }
-}
-// 三角形に画像の一部を貼る（3点の対応からアフィン変換を求める）
-function tri(img, d, s) {
-  const [[u0, v0], [u1, v1], [u2, v2]] = s, [p0, p1, p2] = d;
-  const den = (u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0); if (!den) return;
-  const A = ((p1.x - p0.x) * (v2 - v0) - (p2.x - p0.x) * (v1 - v0)) / den, B = ((p1.y - p0.y) * (v2 - v0) - (p2.y - p0.y) * (v1 - v0)) / den;
-  const C = ((p2.x - p0.x) * (u1 - u0) - (p1.x - p0.x) * (u2 - u0)) / den, Dd = ((p2.y - p0.y) * (u1 - u0) - (p1.y - p0.y) * (u2 - u0)) / den;
-  const E = p0.x - A * u0 - C * v0, F = p0.y - B * u0 - Dd * v0;
-  const cx = (p0.x + p1.x + p2.x) / 3, cy = (p0.y + p1.y + p2.y) / 3, g = pt => ({ x: pt.x + (pt.x - cx) * 0.04, y: pt.y + (pt.y - cy) * 0.04 });
-  const [g0, g1, g2] = [g(p0), g(p1), g(p2)];
-  ctx.save(); ctx.beginPath(); ctx.moveTo(g0.x, g0.y); ctx.lineTo(g1.x, g1.y); ctx.lineTo(g2.x, g2.y); ctx.closePath(); ctx.clip();
-  ctx.transform(A, B, C, Dd, E, F); ctx.drawImage(img, 0, 0); ctx.restore();
 }
 function drawDebug(list, W) {
   ctx.save(); ctx.fillStyle = '#0f0';
@@ -217,8 +184,8 @@ function renderCards() {
   document.querySelectorAll('#slots button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.slot === S.slot));
 }
 function drawIcon(icon, ch) {
-  const g = icon.getContext('2d'), img = S.parts[ch.id]?.head; g.clearRect(0, 0, 96, 96);
-  if (img) { const s = Math.min(88 / img.width, 88 / img.height); g.drawImage(img, 48 - img.width * s / 2, 48 - img.height * s / 2, img.width * s, img.height * s); return; }
+  const g = icon.getContext('2d'), img = S.skins[ch.id]?.cut?.head.cv; g.clearRect(0, 0, 96, 96);
+  if (img) { const s = Math.min(92 / img.width, 92 / img.height); g.drawImage(img, 48 - img.width * s / 2, 48 - img.height * s / 2, img.width * s, img.height * s); return; }
   g.save(); g.translate(48, 58); g.scale(24, 24); drawHead(g, ch, colorsOf(ch), 'full'); g.restore();
 }
 function openSheet() {
@@ -235,28 +202,47 @@ function openSheet() {
   $('tint').checked = !!S.tint[ch.id];
   $('tint').onchange = e => { S.tint[ch.id] = e.target.checked; store.set('tint', S.tint); };
   $('resetColors').onclick = () => { delete S.colors[ch.id]; store.set('colors', S.colors); openSheet(); renderCards(); };
-  const list = $('partList'); list.innerHTML = '';
-  for (const p of PARTS) {
-    const row = document.createElement('div'); row.className = 'part';
-    const has = !!S.parts[ch.id]?.[p.key];
-    const prev = document.createElement('canvas'); prev.width = prev.height = 56; prev.className = 'prev';
-    if (has) { const im = S.parts[ch.id][p.key], g = prev.getContext('2d'), s = Math.min(52 / im.width, 52 / im.height); g.drawImage(im, 28 - im.width * s / 2, 28 - im.height * s / 2, im.width * s, im.height * s); }
-    const txt = document.createElement('div'); txt.innerHTML = `<b>${p.label}</b><small>${p.hint}</small>`;
-    const pick = document.createElement('label'); pick.className = 'btn small'; pick.textContent = has ? 'かえる' : 'がぞうを えらぶ';
-    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.hidden = true; pick.append(inp);
-    inp.onchange = async () => {
-      const f = inp.files[0]; if (!f) return;
-      try {
-        const canvas = await fileToCanvas(f, $('whiteBg').checked);
-        (S.parts[ch.id] ||= {})[p.key] = canvas; await saveBlob(`${ch.id}:${p.key}`, await canvasToBlob(canvas));
-      } catch (e) { alertMsg('この画像は読み込めませんでした'); }
-      refreshSheet(); renderCards();
-    };
-    row.append(prev, txt, pick);
-    if (has) { const del = document.createElement('button'); del.className = 'btn small ghost'; del.textContent = 'けす'; del.onclick = async () => { delete S.parts[ch.id][p.key]; await removeBlob(`${ch.id}:${p.key}`); refreshSheet(); renderCards(); }; row.append(del); }
-    list.append(row);
-  }
+  $('faceScale').value = S.faceScale; $('faceScaleVal').textContent = S.faceScale.toFixed(1) + 'ばい';
+  $('faceScale').oninput = e => { S.faceScale = +e.target.value; store.set('faceScale', S.faceScale); $('faceScaleVal').textContent = S.faceScale.toFixed(1) + 'ばい'; };
+  // T字ポーズの画像
+  const sk = S.skins[ch.id], prev = $('skinPrev'), g = prev.getContext('2d'); g.clearRect(0, 0, prev.width, prev.height);
+  if (sk) { const im = sk.img, k = Math.min(prev.width / im.width, prev.height / im.height); g.drawImage(im, (prev.width - im.width * k) / 2, (prev.height - im.height * k) / 2, im.width * k, im.height * k); }
+  $('skinPickLabel').firstChild.textContent = sk ? 'がぞうを かえる' : 'T字ポーズの がぞうを えらぶ';
+  $('skinBones').hidden = $('skinDel').hidden = !sk;
+  $('skinFile').value = '';
+  $('skinFile').onchange = async () => {
+    const f = $('skinFile').files[0]; if (!f) return;
+    let img; try { img = await fileToCanvas(f, $('whiteBg').checked); } catch (e) { return alertMsg('この画像は読み込めませんでした'); }
+    await setupSkin(ch, img, null);
+  };
+  $('skinBones').onclick = () => setupSkin(ch, sk.img, sk.bones);
+  $('skinDel').onclick = async () => { delete S.skins[ch.id]; await removeBlob(`${ch.id}:skin`); refreshSheet(); renderCards(); };
   $('sheet').hidden = false;
+}
+// 点を合わせる画面を開き、できたらパーツに切り分けて保存する
+async function setupSkin(ch, img, bones) {
+  $('sheet').hidden = true;
+  const res = await editBones(img, bones, () => autoBones(img));
+  if (res) {
+    S.skins[ch.id] = { img, bones: res, cut: cutSkin(img, res) };
+    await saveBlob(`${ch.id}:skin`, { blob: await canvasToBlob(img), bones: res });
+    renderCards();
+  }
+  openSheet();
+}
+// 画像にも体の読み取りを使って、関節の点を自動で置く（絵によっては見つからない）
+let imageDetector = null;
+async function autoBones(img) {
+  try {
+    if (!imageDetector) {
+      vision ||= await import(TV + '/vision_bundle.mjs');
+      const fs = await vision.FilesetResolver.forVisionTasks(TV + '/wasm');
+      imageDetector = await vision.PoseLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: MODEL, delegate: 'CPU' }, runningMode: 'IMAGE', numPoses: 1, minPoseDetectionConfidence: 0.3 });
+    }
+    const flat = document.createElement('canvas'); flat.width = img.width; flat.height = img.height;
+    const g = flat.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, img.width, img.height); g.drawImage(img, 0, 0);
+    const r = imageDetector.detect(flat); return r.landmarks?.[0] || null;
+  } catch (e) { console.warn(e); return null; }
 }
 function refreshSheet() { if (!$('sheet').hidden) openSheet(); }
 function alertMsg(t) { $('toast').textContent = t; $('toast').hidden = false; setTimeout(() => { $('toast').hidden = true; }, 2500); }
@@ -264,7 +250,10 @@ function setFace(m) { S.face = m; store.set('face', m); $('face').textContent = 
 
 async function init() {
   const saved = await loadAll();
-  for (const [id, blob] of Object.entries(saved)) { const [cid, key] = id.split(':'); try { (S.parts[cid] ||= {})[key] = await blobToCanvas(blob); } catch (e) {} }
+  for (const [id, v] of Object.entries(saved)) {
+    const [cid, key] = id.split(':'); if (key !== 'skin' || !v?.blob) continue;
+    try { const img = await blobToCanvas(v.blob); S.skins[cid] = { img, bones: v.bones, cut: cutSkin(img, v.bones) }; } catch (e) {}
+  }
   setFace(S.face); renderCards();
   $('go').onclick = start;
   $('flip').onclick = async () => { try { await openCamera(S.facing === 'environment' ? 'user' : 'environment'); } catch (e) { alertMsg('カメラを切りかえられませんでした'); } };

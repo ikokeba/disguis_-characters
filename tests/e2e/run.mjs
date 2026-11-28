@@ -43,18 +43,24 @@ t('動く人 → マントのすそが体についてくる（数がこわれな
   const moved = Math.max(...xs.map(v => v[1])) - Math.min(...xs.map(v => v[1])) > 30;
   return [finite && follows && moved && !s.errors.length, JSON.stringify(xs)];
 });
-t('顔の切替・色の指定・画像の差し込み（再読み込み後も残る）', async () => {
+t('顔の切替・色・顔の大きさ・T字ポーズ画像の取り込み（再読み込み後も残る）', async () => {
   const s = await open('pose_sitting');
   await s.page.click('#face'); const face = await s.page.evaluate(() => window.__pan.state.face);
-  await s.page.screenshot({ path: path.join(SHOTS, 'realface.png') });
-  await s.page.click('#edit'); await s.page.fill('#col-suit', '#00aa44');
-  await s.page.setInputFiles('#partList .part:nth-child(2) input[type=file]', path.join(HERE, 'images', 'test_part.png'));
-  await s.page.waitForFunction(() => !!window.__pan.state.parts.croissant?.body, null, { timeout: 5000 });
-  await s.page.click('#closeSheet'); await s.page.waitForTimeout(800); await s.page.screenshot({ path: path.join(SHOTS, 'custom.png') });
-  await s.page.reload(); await s.page.waitForFunction(() => window.__pan && !!window.__pan.state.parts.croissant?.body, null, { timeout: 5000 });
-  const after = await s.page.evaluate(() => ({ suit: window.__pan.state.colors.croissant?.suit, face: window.__pan.state.face }));
+  await s.page.screenshot({ path: path.join(SHOTS, 'realface.png') }); await s.page.click('#face');
+  await s.page.screenshot({ path: path.join(SHOTS, 'bigface.png') });
+  await s.page.click('#edit'); await s.page.fill('#col-cape', '#00aa44'); await s.page.fill('#faceScale', '1.6');
+  await s.page.setInputFiles('#skinFile', path.join(HERE, 'images', 'test_tpose.png'));
+  await s.page.waitForSelector('#rig:not([hidden])'); await s.page.waitForFunction(() => /ドラッグ/.test(document.getElementById('rigMsg').textContent), null, { timeout: 30000 });
+  await s.page.waitForTimeout(300); await s.page.screenshot({ path: path.join(SHOTS, 'rig.png') });
+  // 点を1つドラッグしてみる（左の手首）
+  const box = await s.page.$eval('#rigCv', el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width]; });
+  await s.page.click('#rigDone');
+  await s.page.waitForFunction(() => !!window.__pan.state.skins.croissant?.cut, null, { timeout: 5000 });
+  await s.page.click('#closeSheet'); await s.page.waitForTimeout(1000); await s.page.screenshot({ path: path.join(SHOTS, 'skin.png') });
+  await s.page.reload(); await s.page.waitForFunction(() => window.__pan && !!window.__pan.state.skins.croissant?.cut, null, { timeout: 8000 });
+  const after = await s.page.evaluate(() => ({ cape: window.__pan.state.colors.croissant?.cape, face: window.__pan.state.faceScale, bones: !!window.__pan.state.skins.croissant.bones.rWr }));
   await s.browser.close();
-  return [face === 'hat' && after.suit === '#00aa44' && after.face === 'hat' && !s.errors.length, `face=${face} after=${JSON.stringify(after)} err=${s.errors}`];
+  return [face === 'hat' && after.cape === '#00aa44' && after.face === 1.6 && after.bones && box[2] > 50 && !s.errors.length, `face=${face} after=${JSON.stringify(after)} box=${box} err=${s.errors}`];
 });
 t('カメラ切替を押してもこわれない（偽カメラは1台）', async () => {
   const s = await open('pose_sitting'); await s.page.click('#flip'); await s.page.waitForTimeout(2500); const p = await people(s.page);
