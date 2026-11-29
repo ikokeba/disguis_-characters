@@ -90,9 +90,9 @@ export function drawSkin(skin, R, paste, tint, { face, faceScale }) {
   const seg = key => { const s = skin.segs[key], [, a, b] = SEGS.find(x => x[0] === key); if (!P[a] || !P[b]) return; const f = segFrame(P[a], P[b], s.w * S, s.e * S); paste(tint(s.cv), f.O, f.U, f.V); };
   for (const k of ['rTh', 'lTh', 'rShin', 'lShin']) seg(k);
   const bf = bodyFrame(R.rSh, R.lSh, R.rHip, R.lHip); paste(tint(skin.body.cv), bf.O, bf.U, bf.V);
-  for (const k of ['rUp', 'lUp', 'rLo', 'lLo']) seg(k);
   if (face === 'full') {
     const h = R.head, down = { x: -Math.sin(h.a), y: Math.cos(h.a) }, L = h.r * 2.1 * faceScale, hf = headFrame(h, down, L);
     paste(skin.head.cv, hf.O, hf.U, hf.V);
   }
+  for (const k of ['rUp', 'lUp', 'rLo', 'lLo']) seg(k);   // 腕は頭より前（手が顔の前に来られるように）
 }

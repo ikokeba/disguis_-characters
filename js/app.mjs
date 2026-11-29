@@ -23,7 +23,8 @@ const S = {
   names: store.get('names', {}),            // キャラid → 自分でつけた名前
   assign: store.get('assign', [0, 1, 2, 3, 4, 5]),// 何人目 → キャラ番号
   slot: 0, face: store.get('face', 'full'), facing: 'user', debug: /debug/.test(location.search),
-  mode: store.get('mode', 'normal'),       // normal / bunshin（ぶんしんの術）/ zanzou（ざんぞうダンス）
+  mode: store.get('mode', 'normal'),       // normal / bunshin（ぶんしんの術）
+  capeOff: store.get('capeOff', {}),        // キャラid → マントなし
   clones: store.get('clones', 3),           // ぶんしんで何人にふえるか（自分を入れて 3〜5）
   faceScale: store.get('faceScale', 1.3),   // 顔の大きさ
   skins: {},                                // キャラid → {img, bones, cut}（T字ポーズ画像から作ったパーツ）
@@ -32,13 +33,26 @@ const nameOf = ch => S.names[ch.id] || ch.name;
 const colorsOf = ch => ({ ...ch.colors, ...(S.colors[ch.id] || {}) });
 
 // ---------- 読み取り ----------
-let vision, detector, stream, lastVT = -1, tracker = new Tracker(), capes = new Map(), lastT = performance.now(), people = [];
+let vision, detector, stream, lastVT = -1, tracker = new Tracker(6), capes = new Map(), lastT = performance.now(), people = [];
 const video = $('video'), cv = $('cv'), mctx = cv.getContext('2d');
 // 衣装は別の透明なキャンバス（ov）に描いてから重ねる（ざんぞう用に、衣装だけを記録するため）
 const ov = document.createElement('canvas'), octx = ov.getContext('2d');
 let ctx = mctx;
-const trail = [];          // ざんぞう：少し前の衣装の絵（小さく縮めて保存）
-let lastSnap = 0;
+// 人を見分けるための服の色：映像を小さく縮めて、胴（肩と腰の間）の平均色をとる
+const tiny = document.createElement('canvas'), tctx = tiny.getContext('2d', { willReadFrequently: true });
+function torsoColors(lms) {
+  if (!lms.length || !video.videoWidth) return [];
+  tiny.width = 64; tiny.height = Math.round(64 * video.videoHeight / video.videoWidth);
+  tctx.drawImage(video, 0, 0, tiny.width, tiny.height); const d = tctx.getImageData(0, 0, tiny.width, tiny.height).data;
+  return lms.map(lm => {
+    const xs = [lm[11].x, lm[12].x, lm[23].x, lm[24].x], ys = [lm[11].y, lm[12].y, lm[23].y, lm[24].y];
+    const x0 = Math.max(0, Math.floor(Math.min(...xs) * tiny.width)), x1 = Math.min(tiny.width - 1, Math.ceil(Math.max(...xs) * tiny.width));
+    const y0 = Math.max(0, Math.floor(Math.min(...ys) * tiny.height)), y1 = Math.min(tiny.height - 1, Math.ceil(Math.max(...ys) * tiny.height));
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const k = (y * tiny.width + x) * 4; r += d[k]; g += d[k + 1]; b += d[k + 2]; n++; }
+    return n ? [r / n, g / n, b / n] : null;
+  });
+}
 
 async function start() {
   $('err').hidden = true; $('go').disabled = true; $('go').textContent = 'じゅんびちゅう…';
@@ -75,19 +89,18 @@ function frame(now) {
   const dt = Math.min((now - lastT) / 1000, 0.1); lastT = now;
   if (video.currentTime !== lastVT && detector) {
     lastVT = video.currentTime;
-    try { const res = detector.detectForVideo(video, now); tracker.update(res.landmarks || [], now); }
+    try { const res = detector.detectForVideo(video, now), lms = res.landmarks || []; tracker.update(lms, now, torsoColors(lms)); }
     catch (e) { console.warn(e); }
   }
   mctx.setTransform(1, 0, 0, 1, 0, 0);
   mctx.drawImage(video, 0, 0, W, H);
-  if (ov.width !== W || ov.height !== H) { ov.width = W; ov.height = H; trail.length = 0; }
+  if (ov.width !== W || ov.height !== H) { ov.width = W; ov.height = H; }
   ctx = octx; octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, W, H);
   const mirror = cv.classList.contains('mirror');
-  people = tracker.tracks.filter(t => now - t.seen < 250).map(t => ({ t, R: buildRig(t.lm, W, H) })).filter(p => p.R);
-  // 画面で見て左から順に 1人目・2人目…
-  people.sort((a, b) => (mirror ? W - a.R.neck.x : a.R.neck.x) - (mirror ? W - b.R.neck.x : b.R.neck.x));
-  people.forEach((p, i) => {
-    const ch = CHARACTERS[S.assign[i] ?? i % CHARACTERS.length] || CHARACTERS[0];
+  // 人の番号（slot）は追いかけで決まる。はじめて映った順。画面の左右の順ではない
+  people = tracker.visible(now).map(t => ({ t, R: buildRig(t.lm, W, H) })).filter(p => p.R).sort((a, b) => a.t.slot - b.t.slot);
+  people.forEach(p => {
+    const i = p.t.slot, ch = CHARACTERS[S.assign[i] ?? i % CHARACTERS.length] || CHARACTERS[0];
     const hist = p.t.hist ||= []; hist.push({ t: now, R: p.R }); while (hist.length && now - hist[0].t > 2500) hist.shift();
     // ぶんしんの術：少し前の自分のポーズを、となりにずらして描く（うしろから順に）
     if (S.mode === 'bunshin') {
@@ -103,15 +116,6 @@ function frame(now) {
   });
   for (const id of [...capes.keys()]) if (!tracker.tracks.some(t => t.id === +String(id).split(':')[0])) capes.delete(id);
   ctx = mctx;
-  // ざんぞうダンス：少し前の衣装をうすく重ねる（古いほどうすい）
-  if (S.mode === 'zanzou') {
-    if (now - lastSnap > 110) {
-      lastSnap = now; const sn = trail.length >= 20 ? trail.shift() : document.createElement('canvas');
-      sn.width = W >> 1; sn.height = H >> 1; const g = sn.getContext('2d'); g.clearRect(0, 0, sn.width, sn.height); g.drawImage(ov, 0, 0, sn.width, sn.height); trail.push(sn);
-    }
-    trail.forEach((sn, k) => { mctx.globalAlpha = 0.04 + 0.4 * (k + 1) / trail.length; mctx.drawImage(sn, 0, 0, W, H); });
-    mctx.globalAlpha = 1;
-  } else trail.length = 0;
   mctx.drawImage(ov, 0, 0);
   if (S.debug) drawDebug(people, W);
 }
@@ -142,8 +146,8 @@ function drawPerson(R, ch, cape, dt, i, mirror, opts = {}) {
   const { across: X, down: D } = R;
   // マント（体の後ろ・単色）
   const a = add(add(R.rSh, X, s * 0.06), D, -s * 0.06), b = add(add(R.lSh, X, -s * 0.06), D, -s * 0.06);
-  cape.step(dt, a, b, s);
-  drawCape(cape, a, b, c, ol);
+  const capeOn = !S.capeOff[ch.id];
+  if (capeOn) { cape.step(dt, a, b, s); drawCape(cape, a, b, c, ol); }
   const h = R.head;
   if (skin) {
     drawSkin(skin, R, paste, cv => cv, { face, faceScale: S.faceScale });
@@ -168,6 +172,11 @@ function drawPerson(R, ch, cape, dt, i, mirror, opts = {}) {
     const bk = P(0.5, 0.86); ctx.beginPath(); ctx.rect(bk.x - s * 0.1, bk.y - s * 0.09, s * 0.2, s * 0.18); ctx.fillStyle = '#ffd34d'; ctx.fill(); ctx.lineWidth = ol; ctx.strokeStyle = OL; ctx.stroke();
     const em = P(0.5, 0.33), ang = Math.atan2(X.y, X.x);   // 胸のマーク
     ctx.save(); ctx.translate(em.x, em.y); ctx.rotate(ang); ctx.scale(s * 0.2, s * 0.2); if (mirror) ctx.scale(-1, 1); ch.emblem(ctx, c); ctx.restore();
+    // 頭
+    ctx.save(); ctx.translate(h.x, h.y); ctx.rotate(h.a);
+    const k = h.r * 1.18 * S.faceScale; ctx.scale(k, k); if (mirror) ctx.scale(-1, 1); drawHead(ctx, ch, c, face);
+    ctx.restore();
+    // 腕は頭より前に描く（手が顔の前に来られるように）
     // 腕：手首の先までのばして、手袋で手のひらをおおう
     const armW = s * 0.3;
     for (const [sh, el, wr] of [[R.rSh, R.rEl, R.rWr], [R.lSh, R.lEl, R.lWr]]) {
@@ -176,12 +185,8 @@ function drawPerson(R, ch, cape, dt, i, mirror, opts = {}) {
       thick([sh, el, hand].filter(Boolean), armW, c.suit, ol);
       if (hand) { ctx.beginPath(); ctx.moveTo(wr.x, wr.y); ctx.lineTo(hand.x, hand.y); ctx.lineCap = 'round'; ctx.lineWidth = s * 0.36 + ol * 2; ctx.strokeStyle = OL; ctx.stroke(); ctx.lineWidth = s * 0.36; ctx.strokeStyle = c.accent; ctx.stroke(); }
     }
-    // 頭
-    ctx.save(); ctx.translate(h.x, h.y); ctx.rotate(h.a);
-    const k = h.r * 1.18 * S.faceScale; ctx.scale(k, k); if (mirror) ctx.scale(-1, 1); drawHead(ctx, ch, c, face);
-    ctx.restore();
   }
-  blob(a, s * 0.08, '#ffd34d', ol); blob(b, s * 0.08, '#ffd34d', ol);   // マントの留め具
+  if (capeOn) { blob(a, s * 0.08, '#ffd34d', ol); blob(b, s * 0.08, '#ffd34d', ol); }   // マントの留め具
   // 番号（何人目か）
   if (opts.badge === false) return;
   const up = { x: Math.sin(h.a), y: -Math.cos(h.a) }, nb = add(h, up, h.r * (face === 'full' ? 2.2 * S.faceScale : 1.6));
@@ -245,6 +250,8 @@ function openSheet() {
     }
   });
   $('resetColors').onclick = () => { delete S.colors[ch.id]; store.set('colors', S.colors); openSheet(); renderCards(); };
+  $('capeOn').checked = !S.capeOff[ch.id];
+  $('capeOn').onchange = e => { if (e.target.checked) delete S.capeOff[ch.id]; else S.capeOff[ch.id] = true; store.set('capeOff', S.capeOff); };
   $('clones').value = S.clones; $('clonesVal').textContent = S.clones + 'にん';
   $('clones').oninput = e => { S.clones = +e.target.value; store.set('clones', S.clones); $('clonesVal').textContent = S.clones + 'にん'; };
   $('faceScale').value = S.faceScale; $('faceScaleVal').textContent = S.faceScale.toFixed(1) + 'ばい';
@@ -293,9 +300,9 @@ async function autoBones(img) {
 async function exportSet() {
   const enc = new TextEncoder(), files = [], chars = {};
   for (const ch of CHARACTERS) {
-    const sk = S.skins[ch.id], c = S.colors[ch.id], nm = S.names[ch.id];
-    if (!sk && !c && !nm) continue;
-    chars[ch.id] = { colors: c || null, name: nm || null };
+    const sk = S.skins[ch.id], c = S.colors[ch.id], nm = S.names[ch.id], off = !!S.capeOff[ch.id];
+    if (!sk && !c && !nm && !off) continue;
+    chars[ch.id] = { colors: c || null, name: nm || null, capeOff: off };
     if (sk) { const name = `images/${ch.id}.png`; files.push({ name, data: new Uint8Array(await (await canvasToBlob(sk.img)).arrayBuffer()) }); Object.assign(chars[ch.id], { image: name, bones: sk.bones }); }
   }
   const manifest = { app: 'pan-hero', version: 1, savedAt: new Date().toISOString(), faceScale: S.faceScale, face: S.face, assign: S.assign, characters: chars };
@@ -316,6 +323,7 @@ async function importSet(file) {
     if (!CHARACTERS.some(c => c.id === id)) continue;
     if (v.colors) S.colors[id] = v.colors; else delete S.colors[id];
     if (v.name) S.names[id] = String(v.name).slice(0, 20); else delete S.names[id];
+    if (v.capeOff) S.capeOff[id] = true; else delete S.capeOff[id];
     if (v.image && files[v.image] && v.bones) {
       const blob = new Blob([files[v.image]], { type: 'image/png' }), img = await blobToCanvas(blob);
       S.skins[id] = { img, bones: v.bones, cut: cutSkin(img, v.bones) }; await saveBlob(`${id}:skin`, { blob, bones: v.bones });
@@ -325,12 +333,12 @@ async function importSet(file) {
   if (typeof m.faceScale === 'number') S.faceScale = m.faceScale;
   if (m.face === 'full' || m.face === 'hat') setFace(m.face);
   if (Array.isArray(m.assign)) S.assign = m.assign.slice(0, 6).map(x => Math.max(0, Math.min(CHARACTERS.length - 1, x | 0)));
-  for (const k of ['colors', 'names', 'faceScale', 'assign']) store.set(k, S[k]);
+  for (const k of ['colors', 'names', 'capeOff', 'faceScale', 'assign']) store.set(k, S[k]);
   refreshSheet(); renderCards(); alertMsg(`${n}人ぶんを 読み込みました`);
 }
 function refreshSheet() { if (!$('sheet').hidden) openSheet(); }
 function alertMsg(t) { $('toast').textContent = t; $('toast').hidden = false; setTimeout(() => { $('toast').hidden = true; }, 2500); }
-function setMode(m) { S.mode = m; store.set('mode', m); $('mode').textContent = { normal: '✨ ふつう', bunshin: '👥 ぶんしん', zanzou: '🌀 ざんぞう' }[m]; }
+function setMode(m) { if (m !== 'bunshin') m = 'normal'; S.mode = m; store.set('mode', m); $('mode').textContent = { normal: '👤 ぶんしん：なし', bunshin: '👥 ぶんしん：あり' }[m]; }
 function setFace(m) { S.face = m; store.set('face', m); $('face').textContent = m === 'full' ? '🦸 かお：ヒーロー' : '🙂 かお：じぶん'; }
 
 async function init() {
@@ -344,7 +352,7 @@ async function init() {
   $('flip').onclick = async () => { try { await openCamera(S.facing === 'environment' ? 'user' : 'environment'); } catch (e) { alertMsg('カメラを切りかえられませんでした'); } };
   $('face').onclick = () => setFace(S.face === 'full' ? 'hat' : 'full');
   $('edit').onclick = openSheet;
-  $('mode').onclick = () => setMode({ normal: 'bunshin', bunshin: 'zanzou', zanzou: 'normal' }[S.mode] || 'normal');
+  $('mode').onclick = () => setMode(S.mode === 'bunshin' ? 'normal' : 'bunshin');
   setMode(S.mode);
   $('exportSet').onclick = exportSet;
   $('importFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await importSet(f); };
@@ -352,6 +360,6 @@ async function init() {
   document.querySelectorAll('#slots button').forEach(b => b.onclick = () => { S.slot = +b.dataset.slot; renderCards(); });
   if (S.debug) $('dbg-info').hidden = false;
   // 通しテスト用
-  window.__pan = { people: () => people.map(p => ({ id: p.t.id, x: Math.round(p.R.neck.x), S: Math.round(p.R.S), legs: !!p.R.lKn, cape: capes.get(p.t.id)?.p.slice(-1)[0] })), state: S, setFace, setMode, trail: () => trail.length, chars: CHARACTERS.map(c => c.id) };
+  window.__pan = { people: () => people.map(p => ({ id: p.t.id, slot: p.t.slot, x: Math.round(p.R.neck.x), S: Math.round(p.R.S), legs: !!p.R.lKn, cape: capes.get(p.t.id)?.p.slice(-1)[0] })), state: S, setFace, setMode, tracks: () => tracker.tracks.map(t => ({ id: t.id, slot: t.slot })), chars: CHARACTERS.map(c => c.id) };
 }
 init();
