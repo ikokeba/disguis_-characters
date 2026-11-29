@@ -23,6 +23,8 @@ const S = {
   names: store.get('names', {}),            // キャラid → 自分でつけた名前
   assign: store.get('assign', [0, 1, 2, 3, 4, 5]),// 何人目 → キャラ番号
   slot: 0, face: store.get('face', 'full'), facing: 'user', debug: /debug/.test(location.search),
+  mode: store.get('mode', 'normal'),       // normal / bunshin（ぶんしんの術）/ zanzou（ざんぞうダンス）
+  clones: store.get('clones', 3),           // ぶんしんで何人にふえるか（自分を入れて 3〜5）
   faceScale: store.get('faceScale', 1.3),   // 顔の大きさ
   skins: {},                                // キャラid → {img, bones, cut}（T字ポーズ画像から作ったパーツ）
 };
@@ -31,7 +33,12 @@ const colorsOf = ch => ({ ...ch.colors, ...(S.colors[ch.id] || {}) });
 
 // ---------- 読み取り ----------
 let vision, detector, stream, lastVT = -1, tracker = new Tracker(), capes = new Map(), lastT = performance.now(), people = [];
-const video = $('video'), cv = $('cv'), ctx = cv.getContext('2d');
+const video = $('video'), cv = $('cv'), mctx = cv.getContext('2d');
+// 衣装は別の透明なキャンバス（ov）に描いてから重ねる（ざんぞう用に、衣装だけを記録するため）
+const ov = document.createElement('canvas'), octx = ov.getContext('2d');
+let ctx = mctx;
+const trail = [];          // ざんぞう：少し前の衣装の絵（小さく縮めて保存）
+let lastSnap = 0;
 
 async function start() {
   $('err').hidden = true; $('go').disabled = true; $('go').textContent = 'じゅんびちゅう…';
@@ -71,19 +78,51 @@ function frame(now) {
     try { const res = detector.detectForVideo(video, now); tracker.update(res.landmarks || [], now); }
     catch (e) { console.warn(e); }
   }
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.drawImage(video, 0, 0, W, H);
+  mctx.setTransform(1, 0, 0, 1, 0, 0);
+  mctx.drawImage(video, 0, 0, W, H);
+  if (ov.width !== W || ov.height !== H) { ov.width = W; ov.height = H; trail.length = 0; }
+  ctx = octx; octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, W, H);
   const mirror = cv.classList.contains('mirror');
   people = tracker.tracks.filter(t => now - t.seen < 250).map(t => ({ t, R: buildRig(t.lm, W, H) })).filter(p => p.R);
   // 画面で見て左から順に 1人目・2人目…
   people.sort((a, b) => (mirror ? W - a.R.neck.x : a.R.neck.x) - (mirror ? W - b.R.neck.x : b.R.neck.x));
   people.forEach((p, i) => {
     const ch = CHARACTERS[S.assign[i] ?? i % CHARACTERS.length] || CHARACTERS[0];
+    const hist = p.t.hist ||= []; hist.push({ t: now, R: p.R }); while (hist.length && now - hist[0].t > 2500) hist.shift();
+    // ぶんしんの術：少し前の自分のポーズを、となりにずらして描く（うしろから順に）
+    if (S.mode === 'bunshin') {
+      for (let k = S.clones - 1; k >= 1; k--) {
+        const past = pastRig(hist, now - k * 280); if (!past) continue;
+        const side = k % 2 ? 1 : -1, step = Math.ceil(k / 2), R2 = shiftRig(past, side * step * p.R.S * 1.7);
+        const key = p.t.id + ':' + k; let c2 = capes.get(key); if (!c2) capes.set(key, c2 = new Cape());
+        drawPerson(R2, ch, c2, dt, i, mirror, { badge: false, face: 'full' });
+      }
+    }
     let cape = capes.get(p.t.id); if (!cape) capes.set(p.t.id, cape = new Cape());
     drawPerson(p.R, ch, cape, dt, i, mirror);
   });
-  for (const id of [...capes.keys()]) if (!tracker.tracks.some(t => t.id === id)) capes.delete(id);
+  for (const id of [...capes.keys()]) if (!tracker.tracks.some(t => t.id === +String(id).split(':')[0])) capes.delete(id);
+  ctx = mctx;
+  // ざんぞうダンス：少し前の衣装をうすく重ねる（古いほどうすい）
+  if (S.mode === 'zanzou') {
+    if (now - lastSnap > 110) {
+      lastSnap = now; const sn = trail.length >= 20 ? trail.shift() : document.createElement('canvas');
+      sn.width = W >> 1; sn.height = H >> 1; const g = sn.getContext('2d'); g.clearRect(0, 0, sn.width, sn.height); g.drawImage(ov, 0, 0, sn.width, sn.height); trail.push(sn);
+    }
+    trail.forEach((sn, k) => { mctx.globalAlpha = 0.04 + 0.4 * (k + 1) / trail.length; mctx.drawImage(sn, 0, 0, W, H); });
+    mctx.globalAlpha = 1;
+  } else trail.length = 0;
+  mctx.drawImage(ov, 0, 0);
   if (S.debug) drawDebug(people, W);
+}
+
+// 少し前（t）のポーズを、記録からさがす
+function pastRig(hist, t) { if (!hist.length || hist[0].t > t + 60) return null; let best = hist[0]; for (const h of hist) { if (h.t <= t) best = h; else break; } return best.R; }
+// 骨組みを横に dx ずらす（向きのベクトル across/down はそのまま）
+function shiftRig(R, dx) {
+  const out = {};
+  for (const [k, v] of Object.entries(R)) out[k] = v && typeof v === 'object' && 'x' in v && k !== 'across' && k !== 'down' ? { ...v, x: v.x + dx } : v;
+  return out;
 }
 
 // ---------- 描く ----------
@@ -97,7 +136,8 @@ function paste(img, O, U, V, sx = 0, sy = 0, sw = img.width, sh = img.height) {
   ctx.save(); ctx.transform(U.x / sw, U.y / sw, V.x / sh, V.y / sh, O.x, O.y); ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh); ctx.restore();
 }
 
-function drawPerson(R, ch, cape, dt, i, mirror) {
+function drawPerson(R, ch, cape, dt, i, mirror, opts = {}) {
+  const face = opts.face || S.face;
   const c = colorsOf(ch), s = R.S, ol = Math.max(1.5, s * 0.035), skin = S.skins[ch.id]?.cut;
   const { across: X, down: D } = R;
   // マント（体の後ろ・単色）
@@ -106,7 +146,7 @@ function drawPerson(R, ch, cape, dt, i, mirror) {
   drawCape(cape, a, b, c, ol);
   const h = R.head;
   if (skin) {
-    drawSkin(skin, R, paste, cv => cv, { face: S.face, faceScale: S.faceScale });
+    drawSkin(skin, R, paste, cv => cv, { face, faceScale: S.faceScale });
   } else {
     // 脚
     const legW = s * 0.36;
@@ -138,12 +178,13 @@ function drawPerson(R, ch, cape, dt, i, mirror) {
     }
     // 頭
     ctx.save(); ctx.translate(h.x, h.y); ctx.rotate(h.a);
-    const k = h.r * 1.18 * S.faceScale; ctx.scale(k, k); if (mirror) ctx.scale(-1, 1); drawHead(ctx, ch, c, S.face);
+    const k = h.r * 1.18 * S.faceScale; ctx.scale(k, k); if (mirror) ctx.scale(-1, 1); drawHead(ctx, ch, c, face);
     ctx.restore();
   }
   blob(a, s * 0.08, '#ffd34d', ol); blob(b, s * 0.08, '#ffd34d', ol);   // マントの留め具
   // 番号（何人目か）
-  const up = { x: Math.sin(h.a), y: -Math.cos(h.a) }, nb = add(h, up, h.r * (S.face === 'full' ? 2.2 * S.faceScale : 1.6));
+  if (opts.badge === false) return;
+  const up = { x: Math.sin(h.a), y: -Math.cos(h.a) }, nb = add(h, up, h.r * (face === 'full' ? 2.2 * S.faceScale : 1.6));
   ctx.save(); ctx.translate(nb.x, nb.y); if (mirror) ctx.scale(-1, 1);
   const br = Math.max(10, s * 0.13); ctx.beginPath(); ctx.arc(0, 0, br, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = OL; ctx.stroke();
   ctx.fillStyle = OL; ctx.font = `900 ${br * 1.3}px "Zen Maru Gothic", system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(i + 1), 0, br * 0.06);
@@ -204,6 +245,8 @@ function openSheet() {
     }
   });
   $('resetColors').onclick = () => { delete S.colors[ch.id]; store.set('colors', S.colors); openSheet(); renderCards(); };
+  $('clones').value = S.clones; $('clonesVal').textContent = S.clones + 'にん';
+  $('clones').oninput = e => { S.clones = +e.target.value; store.set('clones', S.clones); $('clonesVal').textContent = S.clones + 'にん'; };
   $('faceScale').value = S.faceScale; $('faceScaleVal').textContent = S.faceScale.toFixed(1) + 'ばい';
   $('faceScale').oninput = e => { S.faceScale = +e.target.value; store.set('faceScale', S.faceScale); $('faceScaleVal').textContent = S.faceScale.toFixed(1) + 'ばい'; };
   // T字ポーズの画像
@@ -287,6 +330,7 @@ async function importSet(file) {
 }
 function refreshSheet() { if (!$('sheet').hidden) openSheet(); }
 function alertMsg(t) { $('toast').textContent = t; $('toast').hidden = false; setTimeout(() => { $('toast').hidden = true; }, 2500); }
+function setMode(m) { S.mode = m; store.set('mode', m); $('mode').textContent = { normal: '✨ ふつう', bunshin: '👥 ぶんしん', zanzou: '🌀 ざんぞう' }[m]; }
 function setFace(m) { S.face = m; store.set('face', m); $('face').textContent = m === 'full' ? '🦸 かお：ヒーロー' : '🙂 かお：じぶん'; }
 
 async function init() {
@@ -300,12 +344,14 @@ async function init() {
   $('flip').onclick = async () => { try { await openCamera(S.facing === 'environment' ? 'user' : 'environment'); } catch (e) { alertMsg('カメラを切りかえられませんでした'); } };
   $('face').onclick = () => setFace(S.face === 'full' ? 'hat' : 'full');
   $('edit').onclick = openSheet;
+  $('mode').onclick = () => setMode({ normal: 'bunshin', bunshin: 'zanzou', zanzou: 'normal' }[S.mode] || 'normal');
+  setMode(S.mode);
   $('exportSet').onclick = exportSet;
   $('importFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await importSet(f); };
   $('closeSheet').onclick = () => { $('sheet').hidden = true; };
   document.querySelectorAll('#slots button').forEach(b => b.onclick = () => { S.slot = +b.dataset.slot; renderCards(); });
   if (S.debug) $('dbg-info').hidden = false;
   // 通しテスト用
-  window.__pan = { people: () => people.map(p => ({ id: p.t.id, x: Math.round(p.R.neck.x), S: Math.round(p.R.S), legs: !!p.R.lKn, cape: capes.get(p.t.id)?.p.slice(-1)[0] })), state: S, setFace, chars: CHARACTERS.map(c => c.id) };
+  window.__pan = { people: () => people.map(p => ({ id: p.t.id, x: Math.round(p.R.neck.x), S: Math.round(p.R.S), legs: !!p.R.lKn, cape: capes.get(p.t.id)?.p.slice(-1)[0] })), state: S, setFace, setMode, trail: () => trail.length, chars: CHARACTERS.map(c => c.id) };
 }
 init();

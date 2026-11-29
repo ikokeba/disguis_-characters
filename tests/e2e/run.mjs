@@ -93,6 +93,15 @@ t('点合わせ：ひじをドラッグすると手首がついてくる', async
   const dE = B1.rEl.y - B0.rEl.y, dW = B1.rWr.y - B0.rWr.y;
   return [dE > 20 && dW > dE * 0.3 && dW < dE * 0.7, `elbow=${dE.toFixed(1)} wrist=${dW.toFixed(1)}`];
 });
+t('ぶんしんの術・ざんぞうダンス：動く人で描いてもこわれない', async () => {
+  const s = await open('pose_sitting_move');
+  await s.page.click('#mode'); await s.page.waitForTimeout(2500); await s.page.screenshot({ path: path.join(SHOTS, 'bunshin.png') });
+  const m1 = await s.page.evaluate(() => window.__pan.state.mode);
+  await s.page.click('#mode'); await s.page.waitForTimeout(2500); await s.page.screenshot({ path: path.join(SHOTS, 'zanzou.png') });
+  const r = await s.page.evaluate(() => ({ mode: window.__pan.state.mode, trail: window.__pan.trail(), people: window.__pan.people().length }));
+  await s.page.click('#mode'); const m3 = await s.page.evaluate(() => window.__pan.state.mode); await s.browser.close();
+  return [m1 === 'bunshin' && r.mode === 'zanzou' && r.trail >= 10 && r.people === 1 && m3 === 'normal' && !s.errors.length, `${m1} ${JSON.stringify(r)} ${m3} err=${s.errors}`];
+});
 t('カメラ切替を押してもこわれない（偽カメラは1台）', async () => {
   const s = await open('pose_sitting'); await s.page.click('#flip'); await s.page.waitForTimeout(2500); const p = await people(s.page);
   await s.browser.close(); return [p.length === 1 && !s.errors.length, `people=${p.length} err=${s.errors}`];
